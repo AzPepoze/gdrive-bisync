@@ -31,7 +31,7 @@ const (
 
 var (
 	ErrDriveTrashGone         = errors.New("no longer in Google Drive trash (emptied, or older than 30 days)")
-	ErrGoogleLoginUnavailable = errors.New("Google login unavailable")
+	ErrGoogleLoginUnavailable = errors.New("not signed in to Google Drive")
 )
 
 // ============================

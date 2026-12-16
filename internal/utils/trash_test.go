@@ -226,7 +226,7 @@ func TestRestoreEntriesNeedsDriveLogin(t *testing.T) {
 
 	results := RestoreEntries(context.Background(), root, entries, nil)
 
-	if results[0].Err == nil || results[0].Err.Error() != "Google login unavailable" {
+	if !errors.Is(results[0].Err, ErrGoogleLoginUnavailable) {
 		t.Fatalf("expected login error, got %v", results[0].Err)
 	}
 }
