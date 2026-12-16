@@ -68,6 +68,7 @@ func Sync(
 		return err
 	}
 
+	pruneOrphanMetadata(localFiles, remoteFiles, metadata)
 	initializeFolderMetadata(localFiles, remoteFiles, metadata)
 	_, folderTasks, err := reconcileFolders(ctx, driveService, resolvedLocalPath, localFiles, remoteFiles, metadata, cfg, dbStore, changedMetadata, createdRemoteFolders, options.DryRun)
 	if err != nil {
@@ -609,15 +610,6 @@ func applyChanges(changes []*drive.Change, remoteFiles types.DriveFileMap, metad
 			remoteFiles[newPath] = newDriveFile
 			changedFiles[newPath] = newDriveFile
 			idToPath[file.Id] = newPath
-
-			if file.MimeType != "application/vnd.google-apps.folder" {
-				existing := metadata[newPath]
-				if existing == nil {
-					existing = &types.FileMetadata{}
-					metadata[newPath] = existing
-				}
-				existing.RemoteMD5Checksum = file.Md5Checksum
-			}
 		}
 	}
 

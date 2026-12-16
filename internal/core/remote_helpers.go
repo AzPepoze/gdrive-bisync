@@ -1,6 +1,7 @@
 package core
 
 import (
+	"os"
 	"path/filepath"
 
 	"gdrive-bisync/internal/types"
@@ -38,4 +39,17 @@ func upsertRemoteMetadata(metadata map[string]*types.FileMetadata, path string, 
 	}
 
 	metadata[path] = &types.FileMetadata{RemoteMD5Checksum: remoteMD5}
+}
+
+func recordDownloadedFile(metadata map[string]*types.FileMetadata, path string, localFilePath string, remoteMD5 string) {
+	upsertRemoteMetadata(metadata, path, remoteMD5)
+	info, err := os.Stat(localFilePath)
+	if err != nil {
+		return
+	}
+
+	record := metadata[path]
+	record.LocalMD5Checksum = remoteMD5
+	record.LocalModTime = info.ModTime()
+	record.LocalSize = info.Size()
 }

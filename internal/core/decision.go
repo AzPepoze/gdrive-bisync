@@ -8,6 +8,10 @@ import (
 
 const emptyFileMD5 = "d41d8cd98f00b204e9800998ecf8427e"
 
+func hasLocalProof(lastSyncedInfo *types.FileMetadata) bool {
+	return lastSyncedInfo.LocalMD5Checksum != "" || !lastSyncedInfo.LocalModTime.IsZero()
+}
+
 func localChangedSinceSync(localFile *types.LocalFile, lastSyncedInfo *types.FileMetadata) bool {
 	if localFile == nil || lastSyncedInfo == nil {
 		return false
@@ -82,6 +86,11 @@ func DetermineSyncAction(
 			return types.ActionDeleteLocal
 		}
 		if localFile == nil && remoteFile != nil {
+			if !hasLocalProof(lastSyncedInfo) {
+				// Without a recorded local copy, metadata cannot prove the file was ever
+				// downloaded, so a missing local file is not a local deletion.
+				return types.ActionDownloadNew
+			}
 			if remoteChangedSinceSync(remoteFile, lastSyncedInfo) {
 				// Remote changed since last sync. Avoid destructive delete and restore locally.
 				return types.ActionDownloadUpdate

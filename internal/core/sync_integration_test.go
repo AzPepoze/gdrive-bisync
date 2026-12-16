@@ -210,10 +210,10 @@ func TestSync_LocalRestructureWithDeletedSiblingNote_ConvergesToLocalShape(t *te
 	metadata := map[string]*types.FileMetadata{}
 	seedLocalMetadata(t, root, metadata, "Server/IP.md", "Server/Admin.md", "Server/SSH.md")
 	metadata["Account"] = &types.FileMetadata{}
-	metadata["Account/IP.md"] = &types.FileMetadata{RemoteMD5Checksum: "old"}
-	metadata["Account/Admin.md"] = &types.FileMetadata{RemoteMD5Checksum: "old"}
-	metadata["Account/SSH.md"] = &types.FileMetadata{RemoteMD5Checksum: "old"}
-	metadata["Server.md"] = &types.FileMetadata{RemoteMD5Checksum: "old"}
+	metadata["Account/IP.md"] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
+	metadata["Account/Admin.md"] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
+	metadata["Account/SSH.md"] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
+	metadata["Server.md"] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
 
 	remoteFiles := types.DriveFileMap{
 		"Account":          {ID: "dir-account", Path: "Account", Name: "Account", IsDirectory: true},

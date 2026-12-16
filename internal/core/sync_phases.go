@@ -197,6 +197,14 @@ func reconcileFolders(
 	return deletedMetadataPaths, folderTasks, nil
 }
 
+func pruneOrphanMetadata(localFiles types.LocalFileMap, remoteFiles types.DriveFileMap, metadata map[string]*types.FileMetadata) {
+	for path := range metadata {
+		if localFiles[path] == nil && remoteFiles[path] == nil {
+			delete(metadata, path)
+		}
+	}
+}
+
 func planSyncTasks(
 	localFiles types.LocalFileMap,
 	remoteFiles types.DriveFileMap,

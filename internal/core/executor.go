@@ -214,7 +214,7 @@ func (executor *Executor) downloadWithRetry(ctx context.Context, task types.Sync
 		})
 		if err == nil {
 			executor.metaMu.Lock()
-			upsertRemoteMetadata(executor.metadata, task.FilePath, remoteFile.MD5Checksum)
+			recordDownloadedFile(executor.metadata, task.FilePath, localFilePath, remoteFile.MD5Checksum)
 			executor.metaMu.Unlock()
 			return nil
 		}
