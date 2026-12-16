@@ -48,19 +48,20 @@ var categoryPalette = []lipgloss.Color{"26", "28", "130", "127", "18", "94", "16
 type refreshMsg struct{}
 
 type Model struct {
-	paths                                   appstate.Paths
-	syncRoot                                string
-	cfg                                     *config.Config
-	status                                  appstate.Status
-	statusError                             error
-	events                                  []appstate.Event
-	eventsError                             error
-	trash                                   []utils.TrashEntry
-	trashError                              error
-	page, width, height, scroll             int
-	privacy, errorsOnly, follow             bool
-	filterMode, restoreMode, confirmRestore bool
-	filter, restoreID, message              string
+	paths                                 appstate.Paths
+	syncRoot                              string
+	cfg                                   *config.Config
+	status                                appstate.Status
+	statusError                           error
+	events                                []appstate.Event
+	eventsError                           error
+	trash                                 []utils.TrashEntry
+	trashError                            error
+	page, width, height, scroll, cursor   int
+	privacy, errorsOnly, follow           bool
+	filterMode, confirmRestore, restoring bool
+	filter, message                       string
+	marks                                 map[string]bool
 }
 
 func NewModel(paths appstate.Paths, syncRoot string, configs ...*config.Config) Model {
@@ -68,7 +69,7 @@ func NewModel(paths appstate.Paths, syncRoot string, configs ...*config.Config) 
 	if len(configs) > 0 {
 		cfg = configs[0]
 	}
-	model := Model{paths: paths, syncRoot: syncRoot, cfg: cfg, width: 100, height: 30, follow: true}
+	model := Model{paths: paths, syncRoot: syncRoot, cfg: cfg, width: 100, height: 30, follow: true, marks: map[string]bool{}}
 	model.refresh()
 	return model
 }
@@ -84,30 +85,20 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case refreshMsg:
 		model.refresh()
 		return model, tea.Tick(time.Second, func(time.Time) tea.Msg { return refreshMsg{} })
+	case trashRestoredMsg:
+		return model.finishRestore(message.results), nil
 	case tea.KeyMsg:
 		key := message.String()
 		if model.filterMode {
-			return model.updateInput(key, message, true)
-		}
-		if model.restoreMode {
-			return model.updateInput(key, message, false)
+			return model.updateInput(key, message)
 		}
 		if model.confirmRestore {
-			if key == "y" || key == "enter" {
-				entry, err := utils.RestoreTrash(model.syncRoot, model.restoreID)
-				if err != nil {
-					model.message = "Restore failed: " + err.Error()
-				} else {
-					model.message = "Restored " + model.displayPath(entry.OriginalPath)
-				}
-				model.confirmRestore = false
-				model.restoreID = ""
-				model.refresh()
+			return model.updateRestoreConfirm(key)
+		}
+		if model.page == pageTrash {
+			if updated, cmd, handled := model.updateTrashKey(key); handled {
+				return updated, cmd
 			}
-			if key == "n" || key == "esc" {
-				model.confirmRestore = false
-			}
-			return model, nil
 		}
 		switch key {
 		case "q", "ctrl+c":
@@ -148,9 +139,6 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			model.scroll = 0
 		case "/":
 			model.filterMode = true
-		case "x":
-			model.restoreMode = true
-			model.restoreID = ""
 		case "?":
 			model.page = pageHelp
 			model.scroll = 0
@@ -163,31 +151,21 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return model, nil
 }
 
-func (model Model) updateInput(key string, message tea.KeyMsg, filter bool) (tea.Model, tea.Cmd) {
-	target := &model.restoreID
-	if filter {
-		target = &model.filter
-	}
+func (model Model) updateInput(key string, message tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key {
 	case "esc":
 		model.filterMode = false
-		model.restoreMode = false
 	case "enter":
-		if filter {
-			model.filterMode = false
-			model.scroll = 0
-		} else if strings.TrimSpace(*target) != "" {
-			model.restoreMode = false
-			model.confirmRestore = true
-		}
+		model.filterMode = false
+		model.scroll = 0
 	case "backspace":
-		if len(*target) > 0 {
-			_, size := utf8.DecodeLastRuneInString(*target)
-			*target = (*target)[:len(*target)-size]
+		if len(model.filter) > 0 {
+			_, size := utf8.DecodeLastRuneInString(model.filter)
+			model.filter = model.filter[:len(model.filter)-size]
 		}
 	default:
 		if len(message.Runes) > 0 {
-			*target += string(message.Runes)
+			model.filter += string(message.Runes)
 		}
 	}
 	return model, nil
@@ -224,13 +202,10 @@ func (model Model) View() string {
 	if model.filterMode {
 		out.WriteString("\nFilter: " + model.filter + "█")
 	}
-	if model.restoreMode {
-		out.WriteString("\nTrash ID: " + model.restoreID + "█")
-	}
 	if model.confirmRestore {
-		out.WriteString("\n" + errorStyle.Bold(true).Render("Restore this trash entry? [y] yes  [n] no"))
+		out.WriteString("\n" + errorStyle.Bold(true).Render(model.restorePrompt()))
 	}
-	footer := dimStyle.Render("1-7 pages · tab navigate · s sync · d dry-run · p pause · f privacy · / filter · ? help · q quit")
+	footer := dimStyle.Render(model.footerHint())
 	if pad := model.height - (strings.Count(out.String(), "\n") + 1) - 1; pad > 0 {
 		out.WriteString(strings.Repeat("\n", pad))
 	}
@@ -345,20 +320,6 @@ func (model Model) eventLines(width int, activity bool, limit int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (model Model) trashView(width int) string {
-	var lines []string
-	for i, e := range model.trash {
-		if i >= max(5, model.height-9) {
-			break
-		}
-		lines = append(lines, fmt.Sprintf("%-24s  %-18s  %s", e.ID, e.DeletedAt.Format("2006-01-02 15:04"), model.displayPath(e.OriginalPath)))
-	}
-	if len(lines) == 0 {
-		lines = []string{dimStyle.Render("Trash is empty.")}
-	}
-	return panelStyle.Width(width - 4).Render(fmt.Sprintf("RECOVERABLE TRASH  %d entries\n%s\n\nx enter a trash ID to restore", len(model.trash), strings.Join(lines, "\n")))
-}
-
 func (model Model) safetyView(width int) string {
 	if model.cfg == nil {
 		return panelStyle.Width(width - 4).Render("SAFETY\nConfiguration unavailable")
@@ -375,7 +336,7 @@ func (model Model) systemView(width int) string {
 }
 
 func (model Model) helpView(width int) string {
-	text := "1-7          switch page\nTab / arrows navigate pages\nj/k           scroll\ng / G         top / follow newest\n/             filter logs and activity\ne             errors only\nf             hide or show paths\np             pause or resume daemon\ns             request sync now\nd             request dry-run preview\nx             restore trash by ID\nEsc           clear filter or cancel\nq             close TUI (daemon keeps running)"
+	text := "1-7          switch page\nTab / arrows navigate pages\nj/k           scroll\ng / G         top / follow newest\n/             filter logs and activity\ne             errors only\nf             hide or show paths\np             pause or resume daemon\ns             request sync now\nd             request dry-run preview\nspace         mark trash entry (Trash page)\na             mark all shown trash entries\nenter         restore marked trash entries (Trash page)\nEsc           clear filter or cancel\nq             close TUI (daemon keeps running)"
 	return panelStyle.Width(width - 4).Render("KEYBOARD HELP\n" + text + "\n\nNo file manager is included; use your operating system file explorer.")
 }
 
@@ -383,6 +344,14 @@ func (model *Model) refresh() {
 	model.status, model.statusError = appstate.ReadStatus(model.paths.StatusFile)
 	model.events, model.eventsError = appstate.ReadEvents(model.paths.EventsFile, appstate.MaxRuntimeEvents)
 	model.trash, model.trashError = utils.ListTrash(model.syncRoot)
+	model.cursor = clampCursor(model.cursor, len(model.shownTrash()))
+}
+
+func (model Model) footerHint() string {
+	if model.page == pageTrash {
+		return trashFooterHint
+	}
+	return "1-7 pages · tab navigate · s sync · d dry-run · p pause · f privacy · / filter · ? help · q quit"
 }
 func (model Model) displayPath(path string) string {
 	if model.privacy {
