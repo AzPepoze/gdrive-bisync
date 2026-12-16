@@ -3,9 +3,13 @@ package api
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"google.golang.org/api/drive/v3"
 )
+
+// changesRequestTimeout stops a stalled changes request so the retry can run.
+var changesRequestTimeout = 2 * time.Minute
 
 func (s *DriveService) GetStartPageToken(ctx context.Context) (string, error) {
 	call := s.srv.Changes.GetStartPageToken().SupportsAllDrives(true).Context(ctx)
@@ -36,10 +40,13 @@ func (s *DriveService) FetchChanges(ctx context.Context, request FetchChangesReq
 		var response *drive.ChangeList
 		operation := fmt.Sprintf("fetch changes for token %s", pageToken)
 		err := s.retry(ctx, operation, normalizeRetryConfig(3), func() error {
+			requestCtx, cancel := context.WithTimeout(ctx, changesRequestTimeout)
+			defer cancel()
+
 			call := applySharedDriveOptionsToChangesList(s.srv.Changes.List(pageToken)).
 				Fields(driveChangeFieldsSelector()).
 				PageSize(request.PageSize).
-				Context(ctx)
+				Context(requestCtx)
 
 			var callErr error
 			response, callErr = call.Do()

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/api/option"
 )
@@ -140,6 +141,35 @@ func TestFetchChanges_UsesSharedDriveFlagsAndTracksNewStartPageToken(t *testing.
 		if query.Get("includeItemsFromAllDrives") != "true" {
 			t.Fatalf("expected includeItemsFromAllDrives=true, got %q", query.Get("includeItemsFromAllDrives"))
 		}
+	}
+}
+
+func TestFetchChanges_TimesOutStalledRequestAndRetries(t *testing.T) {
+	previousTimeout := changesRequestTimeout
+	changesRequestTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { changesRequestTimeout = previousTimeout })
+
+	var attempts int
+	service := newTestDriveService(t, func(request *http.Request) (*http.Response, error) {
+		attempts++
+		if attempts == 1 {
+			<-request.Context().Done()
+			return nil, request.Context().Err()
+		}
+
+		return jsonResponse(request, http.StatusOK, `{"changes":[],"newStartPageToken":"next-token"}`), nil
+	})
+
+	result, err := service.FetchChanges(context.Background(), FetchChangesRequest{PageToken: "old-token"})
+	if err != nil {
+		t.Fatalf("fetch changes failed: %v", err)
+	}
+
+	if result.NewPageToken != "next-token" {
+		t.Fatalf("expected next-token, got %q", result.NewPageToken)
+	}
+	if attempts != 2 {
+		t.Fatalf("expected 2 attempts after a stalled request, got %d", attempts)
 	}
 }
 
