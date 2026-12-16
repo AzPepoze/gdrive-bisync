@@ -100,8 +100,27 @@ The dashboard shows sync health, progress, recent activity, logs, trash, and saf
 | `gdrive-bisync --pause` | Pause syncing |
 | `gdrive-bisync --resume` | Resume syncing |
 | `gdrive-bisync --trash-list` | Show recoverable deleted files |
-| `gdrive-bisync --trash-restore ID` | Restore a deleted file |
+| `gdrive-bisync --trash-restore ID1,ID2` | Restore one or more deleted files by ID |
+| `gdrive-bisync --trash-restore-path 'Work/career *'` | Restore every deleted file whose path or parent folder matches |
 | `journalctl --user -u gdrive-bisync -f` | Follow service logs |
+
+### Restore deleted files
+
+- `--trash-list` shows files deleted on this computer (`local`) and on Google Drive (`drive`) in the `WHERE` column.
+- Restore by ID with a comma-separated list:
+
+```bash
+gdrive-bisync --trash-list
+gdrive-bisync --trash-restore ID1,ID2
+```
+
+- Restore by path with a pattern:
+
+```bash
+gdrive-bisync --trash-restore-path 'Work/career *'
+```
+
+- Restored Drive files download again on the next sync.
 
 Run `gdrive-bisync --help` to see every option.
 

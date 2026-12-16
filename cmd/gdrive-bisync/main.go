@@ -36,8 +36,9 @@ func main() {
 	statusFlag := pflag.Bool("status", false, "Show runtime status")
 	pauseFlag := pflag.Bool("pause", false, "Pause periodic sync and watcher uploads")
 	resumeFlag := pflag.Bool("resume", false, "Resume syncing")
-	trashListFlag := pflag.Bool("trash-list", false, "List recoverable local trash entries")
-	trashRestoreFlag := pflag.String("trash-restore", "", "Restore a local trash entry by ID")
+	trashListFlag := pflag.Bool("trash-list", false, "List recoverable trash entries (local and Google Drive)")
+	trashRestoreFlag := pflag.StringSlice("trash-restore", nil, "Restore trash entries by ID, comma separated (e.g. ID1,ID2)")
+	trashRestorePathFlag := pflag.String("trash-restore-path", "", "Restore every trash entry whose path or parent folder matches a pattern, e.g. 'Work/career *'")
 	tuiFlag := pflag.Bool("tui", false, "Open the terminal management interface")
 	pflag.Parse()
 
@@ -131,25 +132,9 @@ func main() {
 		fmt.Printf("sync paused=%v\n", paused)
 		return
 	}
-	if *trashListFlag {
-		entries, err := utils.ListTrash(resolvedLocalPath)
-		if err != nil {
-			logger.Error("Failed to list trash", "error", err)
-			os.Exit(1)
-		}
-		for _, entry := range entries {
-			fmt.Printf("%s\t%s\t%s\n", entry.ID, entry.DeletedAt.Format(time.RFC3339), entry.OriginalPath)
-		}
-		return
-	}
-	if *trashRestoreFlag != "" {
-		entry, err := utils.RestoreTrash(resolvedLocalPath, *trashRestoreFlag)
-		if err != nil {
-			logger.Error("Failed to restore trash entry", "error", err)
-			os.Exit(1)
-		}
-		fmt.Printf("restored %s\n", entry.OriginalPath)
-		return
+	trashCmd := trashRequest{list: *trashListFlag, ids: *trashRestoreFlag, pattern: *trashRestorePathFlag}
+	if trashCmd.isTrashCommand() {
+		os.Exit(runTrashCommand(runtimePaths, resolvedLocalPath, trashCmd))
 	}
 	instanceLock, err := appstate.AcquireInstanceLock(runtimePaths.LockFile)
 	if err != nil {
