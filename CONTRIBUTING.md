@@ -118,6 +118,37 @@ Include:
 | `internal/services` | Logging, notifications, scanning, and systemd |
 | `internal/tui` | Bubble Tea dashboard |
 | `internal/utils` | Trash, restore, and path helpers |
+| `packaging/systemd` | The systemd user service shipped by packages and release archives |
+| `packaging/arch` | Arch `PKGBUILD`s: `gdrive-bisync` (release tag) and `gdrive-bisync-git` (latest commit) |
+| `.goreleaser.yaml` | Release archives and checksums, built by `.github/workflows/release.yml` on each `v*` tag |
+
+## Packaging and releases
+
+Build and install from source:
+
+```bash
+go build -o gdrive-bisync ./cmd/gdrive-bisync
+sudo install -m 0755 gdrive-bisync /usr/local/bin/gdrive-bisync
+```
+
+Build the Arch package from your local clone instead of GitHub:
+
+```bash
+cd packaging/arch/gdrive-bisync-git
+GDRIVE_BISYNC_SOURCE=file://$PWD/../../.. makepkg -si
+```
+
+Try a release locally without publishing:
+
+```bash
+go run github.com/goreleaser/goreleaser/v2@latest release --snapshot --clean --skip=publish
+```
+
+When you tag a new release, update `pkgver` and the first `sha256sums` entry in `packaging/arch/gdrive-bisync/PKGBUILD`. Get the sum with:
+
+```bash
+curl -sL https://github.com/AzPepoze/gdrive-bisync/archive/refs/tags/vX.Y.Z.tar.gz | sha256sum
+```
 
 ## Safety expectations
 

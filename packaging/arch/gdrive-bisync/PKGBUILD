@@ -1,0 +1,45 @@
+pkgname=gdrive-bisync
+pkgver=0.1.6
+pkgrel=1
+pkgdesc='Two-way sync between a local folder and Google Drive, with a terminal UI'
+arch=('x86_64' 'aarch64')
+url='https://github.com/AzPepoze/gdrive-bisync'
+license=('unknown')
+depends=('glibc')
+makedepends=('go')
+conflicts=('gdrive-bisync-git')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        'gdrive-bisync.service')
+sha256sums=('8f65f46537d78eebdd9e95f481e42fda576f4a5d45f732768050a3c395acd73b'
+            '82d268a8161ffec5d8f6c0073ff057c663d8b56d9cfd38d185d5649df4911149')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export GOPATH="$srcdir/gopath"
+  go mod download
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export GOPATH="$srcdir/gopath"
+  export CGO_CPPFLAGS="$CPPFLAGS"
+  export CGO_CFLAGS="$CFLAGS"
+  export CGO_CXXFLAGS="$CXXFLAGS"
+  export CGO_LDFLAGS="$LDFLAGS"
+  export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
+  go build -ldflags "-linkmode=external" -o "$pkgname" ./cmd/gdrive-bisync
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export GOPATH="$srcdir/gopath"
+  go test ./...
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 "$pkgname" "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 "$srcdir/gdrive-bisync.service" "$pkgdir/usr/lib/systemd/user/gdrive-bisync.service"
+  install -Dm644 config/config.example.json "$pkgdir/usr/share/doc/$pkgname/config.example.json"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

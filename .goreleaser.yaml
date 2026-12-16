@@ -1,0 +1,43 @@
+version: 2
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: gdrive-bisync
+    main: ./cmd/gdrive-bisync
+    binary: gdrive-bisync
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    goos:
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: gdrive-bisync
+    formats: ["tar.gz"]
+    format_overrides:
+      - goos: windows
+        formats: ["zip"]
+    files:
+      - README.md
+      - src: config/config.example.json
+        dst: config
+        strip_parent: true
+      - src: packaging/systemd/gdrive-bisync.service
+        dst: systemd
+        strip_parent: true
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github-native

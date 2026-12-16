@@ -18,4 +18,8 @@
 !/config/config.example.json
 
 # OS specific
-.DS_Store
+.DS_Store/packaging/arch/*/src/
+/packaging/arch/*/pkg/
+/packaging/arch/*/*.pkg.tar.*
+/packaging/arch/*/*.tar.gz
+/packaging/arch/gdrive-bisync-git/gdrive-bisync/

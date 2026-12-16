@@ -6,18 +6,17 @@ It runs quietly in the background and includes a terminal dashboard for checking
 
 ## Install
 
-Arch Linux:
+Arch Linux (AUR):
 
 ```bash
-paru -S gdrive-bisync
+paru -S gdrive-bisync       # latest release
+paru -S gdrive-bisync-git   # latest commit
 ```
 
-From source:
+Other Linux and Windows: download the archive for your system from the [latest release](https://github.com/AzPepoze/gdrive-bisync/releases/latest), unpack it, and put `gdrive-bisync` on your `PATH`:
 
 ```bash
-git clone https://github.com/AzPepoze/gdrive-bisync.git
-cd gdrive-bisync
-go build -o gdrive-bisync ./cmd/gdrive-bisync
+tar -xzf gdrive-bisync_*_linux_amd64.tar.gz
 sudo install -m 0755 gdrive-bisync /usr/local/bin/gdrive-bisync
 ```
 
@@ -58,7 +57,15 @@ gdrive-bisync --dry-run
 
 ## Run
 
-Install the background service:
+Start the background service.
+
+If you installed the Arch package, the service is already installed:
+
+```bash
+systemctl --user enable --now gdrive-bisync
+```
+
+If you installed from a release archive, install the service first:
 
 ```bash
 gdrive-bisync --install-service
