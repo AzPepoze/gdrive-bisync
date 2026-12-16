@@ -1,11 +1,26 @@
 package core
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"time"
 
+	"gdrive-bisync/internal/api"
+	"gdrive-bisync/internal/services/logger"
 	"gdrive-bisync/internal/types"
+	"gdrive-bisync/internal/utils"
 )
+
+func trashRemoteAndRecord(ctx context.Context, client api.DriveClient, rootPath string, path string, remoteFile *types.DriveFile) error {
+	if err := client.TrashRemoteFile(ctx, remoteFile.ID); err != nil {
+		return err
+	}
+	if _, err := utils.RecordDriveTrash(rootPath, path, remoteFile.ID, remoteFile.IsDirectory, time.Now()); err != nil {
+		logger.Warn("Trashed remote file but could not record it in local trash", "path", path, "error", err)
+	}
+	return nil
+}
 
 func resolveRemoteParentFolderID(path string, remoteFiles types.DriveFileMap, rootFolderID string) (string, bool) {
 	parentPath := filepath.Dir(path)

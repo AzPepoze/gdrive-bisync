@@ -46,3 +46,13 @@ func (s *DriveService) TrashRemoteFile(ctx context.Context, fileID string) error
 		return err
 	})
 }
+
+func (s *DriveService) UntrashRemoteFile(ctx context.Context, fileID string) error {
+	return s.retry(ctx, "untrash remote file "+fileID, normalizeRetryConfig(3), func() error {
+		call := s.srv.Files.Update(fileID, &drive.File{Trashed: false, ForceSendFields: []string{"Trashed"}}).
+			SupportsAllDrives(true).
+			Context(ctx)
+		_, err := call.Do()
+		return err
+	})
+}

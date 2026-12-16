@@ -63,7 +63,7 @@ func Sync(
 	changedMetadata := make(map[string]*types.FileMetadata)
 	createdRemoteFolders := make(map[string]struct{})
 
-	_, err = resolveRemoteTypeConflicts(ctx, driveService, localFiles, remoteFiles, metadata, options.DryRun)
+	_, err = resolveRemoteTypeConflicts(ctx, driveService, resolvedLocalPath, localFiles, remoteFiles, metadata, options.DryRun)
 	if err != nil {
 		return err
 	}
@@ -341,6 +341,7 @@ func validateDeletionSafety(tasks []types.SyncTask, localFiles types.LocalFileMa
 func resolveRemoteTypeConflicts(
 	ctx context.Context,
 	driveService api.DriveClient,
+	rootPath string,
 	localFiles types.LocalFileMap,
 	remoteFiles types.DriveFileMap,
 	metadata map[string]*types.FileMetadata,
@@ -363,7 +364,7 @@ func resolveRemoteTypeConflicts(
 		if remote.ID != "" {
 			if dryRun {
 				logger.Info("[DRY-RUN] TRASH_REMOTE_TYPE_CONFLICT", "path", path)
-			} else if err := driveService.TrashRemoteFile(ctx, remote.ID); err != nil {
+			} else if err := trashRemoteAndRecord(ctx, driveService, rootPath, path, remote); err != nil {
 				return deletedMetadataPaths, fmt.Errorf("failed to reconcile path type change for %s: %w", path, err)
 			}
 		}

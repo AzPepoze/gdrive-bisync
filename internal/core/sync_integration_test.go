@@ -121,6 +121,10 @@ func (f *fakeDriveService) TrashRemoteFile(_ context.Context, fileID string) err
 	return nil
 }
 
+func (f *fakeDriveService) UntrashRemoteFile(_ context.Context, _ string) error {
+	return nil
+}
+
 func testConfig(root string) *config.Config {
 	return &config.Config{
 		LocalSyncPath:          root,

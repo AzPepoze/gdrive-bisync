@@ -309,7 +309,7 @@ func (executor *Executor) handleDeleteRemote(task types.SyncTask, index, total i
 	executor.metaMu.Unlock()
 
 	if remoteFile != nil && remoteFile.ID != "" {
-		if err := executor.driveService.TrashRemoteFile(context.Background(), remoteFile.ID); err != nil {
+		if err := trashRemoteAndRecord(context.Background(), executor.driveService, executor.localPath, task.FilePath, remoteFile); err != nil {
 			logger.Error("Failed to trash remote file", "path", task.FilePath, "error", err)
 			return fmt.Errorf("trash remote file %s: %w", task.FilePath, err)
 		}

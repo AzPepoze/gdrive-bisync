@@ -10,6 +10,7 @@ import (
 
 	"gdrive-bisync/internal/config"
 	"gdrive-bisync/internal/types"
+	"gdrive-bisync/internal/utils"
 )
 
 func TestExecutorReturnsRemoteDeletionFailure(t *testing.T) {
@@ -23,6 +24,26 @@ func TestExecutorReturnsRemoteDeletionFailure(t *testing.T) {
 	}
 	if remoteFiles["lost.txt"] == nil {
 		t.Fatal("failed deletion must retain remote state")
+	}
+}
+
+func TestExecutorRemoteDeleteRecordsDriveTrash(t *testing.T) {
+	root := t.TempDir()
+	remoteFiles := types.DriveFileMap{"lost.txt": {ID: "remote-id", Path: "lost.txt"}}
+	executor := NewExecutor(&fakeDriveService{}, remoteFiles, map[string]*types.FileMetadata{"lost.txt": {}}, &config.Config{MaxConcurrentDownloads: 1, MaxConcurrentUploads: 1}, root, nil, false)
+	if err := executor.ExecuteTasks([]types.SyncTask{{Action: types.ActionDeleteRemote, FilePath: "lost.txt"}}); err != nil {
+		t.Fatalf("remote delete failed: %v", err)
+	}
+
+	entries, err := utils.ListTrash(root)
+	if err != nil {
+		t.Fatalf("list trash: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected one drive trash entry, got %d", len(entries))
+	}
+	if entries[0].Location != utils.TrashLocationDrive || entries[0].DriveFileID != "remote-id" || entries[0].OriginalPath != "lost.txt" {
+		t.Fatalf("unexpected drive trash entry: %+v", entries[0])
 	}
 }
 

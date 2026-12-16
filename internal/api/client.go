@@ -20,6 +20,7 @@ type DriveClient interface {
 	UploadOrUpdateFile(ctx context.Context, request UploadFileRequest) (*types.DriveFile, error)
 	CreateFolder(ctx context.Context, request CreateFolderRequest) (*types.DriveFile, error)
 	TrashRemoteFile(ctx context.Context, fileID string) error
+	UntrashRemoteFile(ctx context.Context, fileID string) error
 }
 
 type ListFilesRequest struct {
