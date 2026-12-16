@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"regexp"
+	"testing"
+)
 
 func TestValidateRejectsUnsafeRuntimeValues(t *testing.T) {
 	config := DefaultConfig
@@ -20,6 +23,36 @@ func TestValidateRejectsUnsafeRuntimeValues(t *testing.T) {
 	if err := config.Validate(); err == nil {
 		t.Fatal("expected negative notification cooldown to fail validation")
 	}
+}
+
+func TestDefaultIgnoreSkipsDependencyAndCacheFolders(t *testing.T) {
+	var expressions []*regexp.Regexp
+	for _, pattern := range DefaultConfig.Ignore {
+		expressions = append(expressions, regexp.MustCompile(pattern))
+	}
+
+	for _, path := range []string{
+		"project/.venv/lib/python3.14/site-packages/torch/lib/libtorch_cpu.so",
+		"project/__pycache__/main.cpython-314.pyc",
+		"project/.pytest_cache/v/cache/lastfailed",
+		"app/node_modules/react/index.js",
+	} {
+		if !matchesAny(expressions, path) {
+			t.Errorf("expected %q to be ignored", path)
+		}
+	}
+	if matchesAny(expressions, "project/src/venvs.txt") {
+		t.Error("expected a file named like a cache to stay synced")
+	}
+}
+
+func matchesAny(expressions []*regexp.Regexp, path string) bool {
+	for _, expression := range expressions {
+		if expression.MatchString(path) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestLoadAddsLocalSafetyFilesToIgnoreSet(t *testing.T) {

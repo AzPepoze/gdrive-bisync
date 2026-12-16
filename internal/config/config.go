@@ -29,9 +29,23 @@ var (
 		DesktopNotifications:   true,
 		NotificationCooldownMs: 30 * 60 * 1000,
 		ShowLogs:               false,
-		Ignore:                 []string{`(^|.*[\\/])node_modules([\\/].*|$)`},
+		Ignore:                 defaultIgnore,
 	}
 )
+
+// defaultIgnore lists dependency folders and tool caches that are rebuilt locally.
+var defaultIgnore = []string{
+	`(^|.*[\\/])node_modules([\\/].*|$)`,
+	`(^|.*[\\/])\.venv([\\/].*|$)`,
+	`(^|.*[\\/])__pycache__([\\/].*|$)`,
+	`(^|.*[\\/])\.pytest_cache([\\/].*|$)`,
+	`(^|.*[\\/])\.mypy_cache([\\/].*|$)`,
+	`(^|.*[\\/])\.ruff_cache([\\/].*|$)`,
+	`(^|.*[\\/])\.cache([\\/].*|$)`,
+	`(^|.*[\\/])\.gradle([\\/].*|$)`,
+	`(^|.*[\\/])\.next([\\/].*|$)`,
+	`(^|.*[\\/])\.parcel-cache([\\/].*|$)`,
+}
 
 type Config struct {
 	Ignore                 []string `json:"ignore"`
