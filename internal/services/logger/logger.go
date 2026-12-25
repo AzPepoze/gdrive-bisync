@@ -11,13 +11,18 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 var (
 	Log     *slog.Logger
 	logFile *os.File
-	once    sync.Once
+	initMu  sync.Mutex
+	logMu   sync.RWMutex
+
+	logDirectory    = GetLogDir
+	consoleSilenced atomic.Bool
 
 	outputMu           sync.Mutex
 	lastProgressLen    int
@@ -39,16 +44,27 @@ func GetLogDir() string {
 }
 
 type ConsoleHandler struct {
-	w    io.Writer
-	opts *slog.HandlerOptions
+	w      io.Writer
+	errorW io.Writer
+	opts   *slog.HandlerOptions
 }
 
-func NewConsoleHandler(w io.Writer, opts *slog.HandlerOptions) *ConsoleHandler {
-	return &ConsoleHandler{w: w, opts: opts}
+func NewConsoleHandler(w io.Writer, errorW io.Writer, opts *slog.HandlerOptions) *ConsoleHandler {
+	return &ConsoleHandler{w: w, errorW: errorW, opts: opts}
 }
 
 func (h *ConsoleHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	if consoleSilenced.Load() {
+		return false
+	}
 	return level >= h.opts.Level.Level()
+}
+
+func (h *ConsoleHandler) writerFor(level slog.Level) io.Writer {
+	if level >= slog.LevelError {
+		return h.errorW
+	}
+	return h.w
 }
 
 func (h *ConsoleHandler) Handle(ctx context.Context, r slog.Record) error {
@@ -92,7 +108,7 @@ func (h *ConsoleHandler) Handle(ctx context.Context, r slog.Record) error {
 	})
 
 	categoryLabel := fmt.Sprintf("\033[38;5;%dm%-10s\033[0m", categoryColor(category), category)
-	_, err := fmt.Fprintf(h.w, "%s [%s] [%s] %s%s\n", t, levelStr, categoryLabel, msg, attrs)
+	_, err := fmt.Fprintf(h.writerFor(r.Level), "%s [%s] [%s] %s%s\n", t, levelStr, categoryLabel, msg, attrs)
 
 	if currentProgressMsg != "" {
 		if _, progressErr := fmt.Fprintf(h.w, "\r\033[36m[SCAN]\033[0m %s", currentProgressMsg); err == nil {
@@ -152,42 +168,19 @@ func (m *MultiHandler) WithGroup(name string) slog.Handler {
 	return &MultiHandler{handlers: handlers}
 }
 
+// Init can be called more than once. Each call rebuilds the handlers, and a call
+// with showLogs=true opens the log file if no file is open yet.
 func Init(showLogs bool) {
-	once.Do(func() {
-		consoleHandler := NewConsoleHandler(os.Stdout, &slog.HandlerOptions{
-			Level: consoleLevelVar,
-		})
+	initMu.Lock()
+	defer initMu.Unlock()
 
-		var handlers []slog.Handler
-		handlers = append(handlers, consoleHandler)
-
-		if showLogs {
-			logDir := GetLogDir()
-			if err := os.MkdirAll(logDir, 0755); err != nil {
-				fmt.Fprintf(os.Stderr, "Failed to create log directory: %v\n", err)
-			}
-			filename := filepath.Join(logDir, fmt.Sprintf("sync-%s.log", time.Now().Format("2006-01-02")))
-			f, err := os.OpenFile(filename, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Failed to open log file: %v\n", err)
-			} else {
-				logFile = f
-				fileHandler := slog.NewTextHandler(f, &slog.HandlerOptions{
-					Level: slog.LevelDebug,
-				})
-				handlers = append(handlers, fileHandler)
-			}
-		}
-
-		Log = slog.New(&MultiHandler{handlers: handlers})
-		slog.SetDefault(Log)
-	})
-
-	if showLogs {
-		consoleLevelVar.Set(slog.LevelInfo)
-	} else {
-		consoleLevelVar.Set(slog.LevelError + 100)
+	if showLogs && logFile == nil {
+		logFile = openLogFile()
 	}
+	consoleLevelVar.Set(consoleLevel(showLogs))
+	consoleSilenced.Store(false)
+	installLogger(showLogs)
+
 	outputMu.Lock()
 	if info, err := os.Stdout.Stat(); err == nil {
 		progressVisible = showLogs && info.Mode()&os.ModeCharDevice != 0
@@ -195,9 +188,62 @@ func Init(showLogs bool) {
 	outputMu.Unlock()
 }
 
+// SilenceConsole hides all console output until the next Init call.
+func SilenceConsole() {
+	consoleSilenced.Store(true)
+	outputMu.Lock()
+	progressVisible = false
+	outputMu.Unlock()
+}
+
+func consoleLevel(showLogs bool) slog.Level {
+	if showLogs {
+		return slog.LevelInfo
+	}
+	return slog.LevelError
+}
+
+func openLogFile() *os.File {
+	logDir := logDirectory()
+	if err := os.MkdirAll(logDir, 0755); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to create log directory: %v\n", err)
+	}
+	filename := filepath.Join(logDir, fmt.Sprintf("sync-%s.log", time.Now().Format("2006-01-02")))
+	f, err := os.OpenFile(filename, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to open log file: %v\n", err)
+		return nil
+	}
+	return f
+}
+
+func installLogger(showLogs bool) {
+	handlers := []slog.Handler{
+		NewConsoleHandler(os.Stdout, os.Stderr, &slog.HandlerOptions{Level: consoleLevelVar}),
+	}
+	if showLogs && logFile != nil {
+		handlers = append(handlers, slog.NewTextHandler(logFile, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
+	next := slog.New(&MultiHandler{handlers: handlers})
+
+	logMu.Lock()
+	Log = next
+	logMu.Unlock()
+	slog.SetDefault(next)
+}
+
+func currentLogger() *slog.Logger {
+	logMu.RLock()
+	defer logMu.RUnlock()
+	return Log
+}
+
 func Close() {
+	initMu.Lock()
+	defer initMu.Unlock()
 	if logFile != nil {
 		_ = logFile.Close()
+		logFile = nil
 	}
 }
 
@@ -259,13 +305,15 @@ func ErrorCategory(category string, msg string, args ...any) {
 }
 
 func logWithCategory(level slog.Level, category string, msg string, args ...any) {
-	if Log == nil {
+	current := currentLogger()
+	if current == nil {
 		Init(false)
+		current = currentLogger()
 	}
 	attributes := make([]any, 0, len(args)+2)
 	attributes = append(attributes, "category", strings.ToUpper(category))
 	attributes = append(attributes, args...)
-	Log.Log(context.Background(), level, msg, attributes...)
+	current.Log(context.Background(), level, msg, attributes...)
 	fields := make(map[string]any)
 	for index := 0; index+1 < len(args); index += 2 {
 		if key, ok := args[index].(string); ok {
