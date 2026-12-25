@@ -265,3 +265,17 @@ func TestMatchTrashMatchesParentFolderPattern(t *testing.T) {
 		t.Fatalf("unexpected matches: %+v", matched)
 	}
 }
+
+func TestListTrashSkipsCorruptManifestAndKeepsOthers(t *testing.T) {
+	root := t.TempDir()
+	recorded := recordOneDriveTrash(t, root)
+	writeLegacyManifest(t, root, "20261217T100000.000000000", `{"id": broken`)
+
+	entries, err := ListTrash(root)
+	if err != nil {
+		t.Fatalf("expected corrupt manifest to be skipped, got %v", err)
+	}
+	if len(entries) != 1 || entries[0].ID != recorded.ID {
+		t.Fatalf("expected only the readable entry, got %+v", entries)
+	}
+}

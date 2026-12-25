@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"gdrive-bisync/internal/services/logger"
+
 	"google.golang.org/api/googleapi"
 )
 
@@ -330,7 +332,8 @@ func ListTrash(rootPath string) ([]TrashEntry, error) {
 	for _, manifestPath := range manifestPaths {
 		entry, err := readTrashManifest(manifestPath)
 		if err != nil {
-			return nil, err
+			logger.Warn("Skipping unreadable trash entry", "error", err)
+			continue
 		}
 		entries = append(entries, entry)
 	}
