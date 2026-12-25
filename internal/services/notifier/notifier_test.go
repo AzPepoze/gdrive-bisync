@@ -64,3 +64,27 @@ func TestRecoveryOnlyClearsMatchingFailureCategory(t *testing.T) {
 		t.Fatalf("matching recovery was not sent; count=%d", count)
 	}
 }
+
+func TestNotifyUsesNormalUrgencySharesCooldownAndDoesNotMarkActive(t *testing.T) {
+	now := time.Unix(100, 0)
+	var sent []sentNotification
+	n := newWithSender(true, time.Minute, func(_ context.Context, urgency, title, message string) error {
+		sent = append(sent, sentNotification{urgency, title, message})
+		return nil
+	}, func() time.Time { return now })
+
+	n.Notify("update", "Update available", "first")
+	n.Notify("update", "Update available", "repeat inside cooldown")
+	if len(sent) != 1 || sent[0].urgency != "normal" {
+		t.Fatalf("expected one normal notification inside cooldown, got %#v", sent)
+	}
+	n.Recovered("update", "healthy")
+	if len(sent) != 1 {
+		t.Fatalf("Notify must not mark the key active; got %#v", sent)
+	}
+	now = now.Add(time.Minute)
+	n.Notify("update", "Update available", "after cooldown")
+	if len(sent) != 2 {
+		t.Fatalf("expected notification after cooldown, got %#v", sent)
+	}
+}

@@ -33,21 +33,30 @@ func newWithSender(enabled bool, cooldown time.Duration, sender Sender, now func
 }
 
 func (notifier *Notifier) Critical(key, title, message string) {
+	notifier.alert("critical", key, title, message, true)
+}
+
+func (notifier *Notifier) Notify(key, title, message string) {
+	notifier.alert("normal", key, title, message, false)
+}
+
+func (notifier *Notifier) alert(urgency, key, title, message string, marksActive bool) {
 	if notifier == nil || !notifier.enabled {
 		return
 	}
 	notifier.mu.Lock()
 	now := notifier.now()
 	last, seen := notifier.lastSent[key]
-	if seen && now.Sub(last) < notifier.cooldown {
+	if marksActive {
 		notifier.activeErrors[key] = true
+	}
+	if seen && now.Sub(last) < notifier.cooldown {
 		notifier.mu.Unlock()
 		return
 	}
 	notifier.lastSent[key] = now
-	notifier.activeErrors[key] = true
 	notifier.mu.Unlock()
-	notifier.deliver("critical", title, message)
+	notifier.deliver(urgency, title, message)
 }
 
 func (notifier *Notifier) Recovered(key, message string) {
