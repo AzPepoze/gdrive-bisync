@@ -251,7 +251,7 @@ func (model Model) overview(width int) string {
 		progress = model.status.CompletedTasks * 100 / model.status.TaskCount
 	}
 	health := fmt.Sprintf("Last sync  %s\nNext sync  %s\nUptime     %s\nWatcher    %s", displayTime(model.status.LastSyncFinished), displayTime(model.status.NextSync), durationSince(model.status.StartedAt), healthWord(model.status.WatcherHealthy))
-	sync := fmt.Sprintf("Progress   %s %3d%%\nTasks      %d / %d\n↑ Upload   %-5d ↓ Download %-5d\n− Delete   %-5d + Folders  %-5d", progressBar(progress, 18), progress, model.status.CompletedTasks, model.status.TaskCount, model.status.Uploads, model.status.Downloads, model.status.Deletions, model.status.Folders)
+	sync := fmt.Sprintf("Progress   %s %3d%%\nTasks      %d / %d\n↑ Upload   %-5d ↓ Download %-5d\n− Delete   %-5d + Folders  %-5d → Move     %-5d", progressBar(progress, 18), progress, model.status.CompletedTasks, model.status.TaskCount, model.status.Uploads, model.status.Downloads, model.status.Deletions, model.status.Folders, model.status.Moves)
 	if width >= 90 {
 		return lipgloss.JoinHorizontal(lipgloss.Top, panelStyle.Width(width/2-4).Render("HEALTH\n"+health), "  ", panelStyle.Width(width/2-4).Render("CURRENT SYNC\n"+sync)) + "\n" + panelStyle.Width(width-4).Render("RECENT ACTIVITY\n"+model.eventLines(width-8, true, max(6, model.height-14)))
 	}

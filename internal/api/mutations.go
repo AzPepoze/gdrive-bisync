@@ -111,6 +111,31 @@ func (s *DriveService) CreateFolder(ctx context.Context, request CreateFolderReq
 	return folder, nil
 }
 
+// MoveRemoteFile renames an item and changes its parent when the parent differs. The item keeps its Drive ID.
+func (s *DriveService) MoveRemoteFile(ctx context.Context, fileID, newName, oldParentID, newParentID string) (*types.DriveFile, error) {
+	var response *drive.File
+	err := s.retry(ctx, "move remote file "+fileID, normalizeRetryConfig(3), func() error {
+		requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+		defer cancel()
+
+		call := s.srv.Files.Update(fileID, &drive.File{Name: newName}).
+			SupportsAllDrives(true).
+			Fields(driveItemFields).
+			Context(requestCtx)
+		if oldParentID != newParentID {
+			call = call.AddParents(newParentID).RemoveParents(oldParentID)
+		}
+
+		var callErr error
+		response, callErr = call.Do()
+		return callErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return BuildDriveFile("", response), nil
+}
+
 // TrashRemoteFile moves a file to the Drive trash. A file that is already gone counts as done.
 func (s *DriveService) TrashRemoteFile(ctx context.Context, fileID string) error {
 	err := s.setTrashed(ctx, "trash remote file "+fileID, fileID, true)

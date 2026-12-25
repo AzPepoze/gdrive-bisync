@@ -162,6 +162,12 @@ Common optional settings:
 
 See [config/config.example.json](config/config.example.json) for every setting.
 
+## Moves and renames
+
+- A moved or renamed file keeps its Google Drive item, so its links and version history stay.
+- A folder keeps its Drive item when all of its synced files are unchanged. If one was edited or deleted before the sync, the unchanged files move one by one into a new folder.
+- A file that you move and edit on this computer before the next sync is uploaded again as a new file, and the old copy goes to Google Drive trash.
+
 ## Safety
 
 - Use `--dry-run` whenever you are unsure.

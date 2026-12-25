@@ -15,6 +15,7 @@ import (
 	"gdrive-bisync/internal/api"
 	"gdrive-bisync/internal/config"
 	"gdrive-bisync/internal/services/logger"
+	"gdrive-bisync/internal/services/scanner"
 	"gdrive-bisync/internal/store"
 	"gdrive-bisync/internal/types"
 )
@@ -81,6 +82,7 @@ func WatchLocalFiles(
 			if event.Op&fsnotify.Create == fsnotify.Create {
 				info, err := os.Stat(event.Name)
 				if err == nil && info.IsDir() {
+					forgetWatches(watcher, event.Name)
 					if err := watchFolders(watcher, localPath, event.Name, cfg.IgnoreRegexps); err != nil {
 						logger.Warn("Failed to watch new directory", "path", event.Name, "error", err)
 					}
@@ -147,6 +149,15 @@ func watchFolders(watcher *fsnotify.Watcher, localRoot, start string, ignoreRege
 	})
 }
 
+// forgetWatches drops watches on a folder that was renamed to dir, because the old watch still reports under the old path.
+func forgetWatches(watcher *fsnotify.Watcher, dir string) {
+	for _, watched := range watcher.WatchList() {
+		if watched == dir || isDescendant(watched, dir) || !pathExists(watched) {
+			_ = watcher.Remove(watched)
+		}
+	}
+}
+
 // remoteChangedSince asks Drive for the current content, because the last sync may be a minute old.
 func remoteChangedSince(driveService api.DriveClient, remoteFile *types.DriveFile, lastSynced *types.FileMetadata) (bool, error) {
 	current, err := driveService.GetFile(context.Background(), remoteFile.ID)
@@ -190,13 +201,16 @@ func handleWatchEvent(
 			return
 		}
 
+		checksum := fileChecksum(localFilePath)
 		var remoteFile *types.DriveFile
 		var lastSynced *types.FileMetadata
 		held := false
+		movedCopy := false
 		sharedState.ReadRemoteFiles(func(remoteFiles types.DriveFileMap, metadata map[string]*types.FileMetadata) {
 			remoteFile = remoteFiles[relativePath]
 			lastSynced = metadata[relativePath]
 			held = isHeld(relativePath, nil, remoteFiles)
+			movedCopy = remoteFile == nil && isSyncedElsewhere(checksum, localRoot, metadata)
 		})
 		if held {
 			logger.Info("Skipping a path that can't be synced", "path", relativePath)
@@ -204,6 +218,10 @@ func handleWatchEvent(
 		}
 		if remoteFile != nil && remoteFile.IsDirectory {
 			logger.Info("Deferring file/directory replacement to sync cycle", "path", relativePath)
+			return
+		}
+		if movedCopy || matchesSyncedContent(lastSynced, checksum) {
+			logger.Info("Content is already on Drive or was moved, leaving it to the sync cycle", "path", relativePath)
 			return
 		}
 
@@ -269,6 +287,32 @@ func handleWatchEvent(
 		// This avoids destructive races where a local rename is interpreted as an immediate remote delete.
 		logger.Info("Deferring remove/rename reconciliation to sync cycle", "path", relativePath, "op", event.Op.String())
 	}
+}
+
+func fileChecksum(absolutePath string) string {
+	checksum, err := scanner.GetFileMD5(absolutePath)
+	if err != nil {
+		logger.Warn("Failed to hash file before upload", "error", err)
+		return ""
+	}
+	return checksum
+}
+
+// A moved file keeps its content, so the old path is still in metadata and its file is gone.
+func isSyncedElsewhere(checksum, localRoot string, metadata map[string]*types.FileMetadata) bool {
+	if checksum == "" {
+		return false
+	}
+	for path, lastSynced := range metadata {
+		if hasBaseline(lastSynced) && lastSynced.LocalMD5Checksum == checksum && !existsWithinRoot(localRoot, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesSyncedContent(lastSynced *types.FileMetadata, checksum string) bool {
+	return checksum != "" && hasBaseline(lastSynced) && lastSynced.RemoteMD5Checksum == checksum
 }
 
 func reportWatcherError(onError func(error), err error) {

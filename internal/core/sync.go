@@ -46,6 +46,7 @@ func Sync(
 	if err != nil {
 		return err
 	}
+	remotePathsBeforeRefresh := snapshotRemotePaths(remoteFiles)
 	if err := refreshRemoteState(ctx, driveService, remoteFiles, cfg, pageToken); err != nil {
 		return err
 	}
@@ -53,11 +54,17 @@ func Sync(
 		options.OnInventory(len(localFiles), len(remoteFiles))
 	}
 
+	moves := newMoveRun(ctx, driveService, cfg, resolvedLocalPath, localFiles, remoteFiles, metadata, options.DryRun)
+	moves.applyRemoteMoves(remotePathsBeforeRefresh)
+	if moves.needsFullScan {
+		*pageToken = ""
+	}
 	pruneOrphanMetadata(localFiles, remoteFiles, metadata)
 	initializeFolderMetadata(localFiles, remoteFiles, metadata)
 	recordIdenticalFiles(localFiles, remoteFiles, metadata)
+	moves.applyLocalMoves()
 
-	plan := planSync(localFiles, remoteFiles, metadata, cfg.IgnoreRegexps)
+	plan := planSync(localFiles, remoteFiles, metadata, cfg.IgnoreRegexps, moves.skipped)
 	deletions := plannedDeletions(plan, localFiles, remoteFiles)
 	remoteDuplicates := duplicatePaths(remoteFiles)
 	limitErr := validateDeletionSafety(deletions, localFiles, remoteFiles, cfg, options.AllowUnsafeDeletes)
@@ -65,19 +72,21 @@ func Sync(
 	var conflictErr error
 	if limitErr == nil && len(plan.conflicts) > 0 {
 		conflictErr = resolveTypeConflicts(ctx, driveService, resolvedLocalPath, plan.conflicts, localFiles, remoteFiles, metadata, options.DryRun)
-		plan = planSync(localFiles, remoteFiles, metadata, cfg.IgnoreRegexps)
+		plan = planSync(localFiles, remoteFiles, metadata, cfg.IgnoreRegexps, moves.skipped)
 	}
 	if limitErr != nil && !options.DryRun {
 		plan.tasks = withoutDeletions(plan.tasks)
 	}
 
 	tasks := collapseDeletionSubtrees(plan.tasks, localFiles, remoteFiles)
+	reported := append(moves.movedTasks(), tasks...)
 	if options.OnPlan != nil {
-		options.OnPlan(len(tasks))
+		options.OnPlan(len(reported))
 	}
 	if options.OnTasks != nil {
-		options.OnTasks(tasks)
+		options.OnTasks(reported)
 	}
+	moves.reportCompletions(options.OnTaskComplete)
 
 	trashesDuplicate := limitErr == nil && trashesOneOfDuplicates(deletions, remoteDuplicates)
 	folderErr := createRemoteFolders(ctx, driveService, plan.newRemoteFolders, remoteFiles, metadata, cfg.RemoteFolderID, options.DryRun)
@@ -98,7 +107,7 @@ func Sync(
 	if dbStore != nil {
 		saveErr = dbStore.ReplaceSyncState(remoteFiles, metadata, *pageToken, ScopeFor(cfg))
 	}
-	if err := joinSyncErrors(limitErr, conflictErr, folderErr, tasksErr, saveErr); err != nil {
+	if err := joinSyncErrors(moves.err(), limitErr, conflictErr, folderErr, tasksErr, saveErr); err != nil {
 		return err
 	}
 
@@ -126,14 +135,14 @@ func trashesOneOfDuplicates(deletions []types.SyncTask, duplicates pathSet) bool
 	return false
 }
 
-func joinSyncErrors(limitErr, conflictErr, folderErr, tasksErr, saveErr error) error {
+func joinSyncErrors(moveErr, limitErr, conflictErr, folderErr, tasksErr, saveErr error) error {
 	if tasksErr != nil {
 		tasksErr = fmt.Errorf("sync tasks execution failed: %w", tasksErr)
 	}
 	if saveErr != nil {
 		saveErr = fmt.Errorf("persist sync state: %w", saveErr)
 	}
-	return errors.Join(limitErr, conflictErr, folderErr, tasksErr, saveErr)
+	return errors.Join(moveErr, limitErr, conflictErr, folderErr, tasksErr, saveErr)
 }
 
 func resolveTypeConflicts(

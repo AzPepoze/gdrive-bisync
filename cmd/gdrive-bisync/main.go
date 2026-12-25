@@ -267,7 +267,7 @@ func main() {
 					},
 					OnTasks: func(tasks []types.SyncTask) {
 						writeStatus(func(status *appstate.Status) {
-							status.Uploads, status.Downloads, status.Deletions, status.Folders = 0, 0, 0, 0
+							status.Uploads, status.Downloads, status.Deletions, status.Folders, status.Moves = 0, 0, 0, 0, 0
 							for _, task := range tasks {
 								switch task.Action {
 								case types.ActionUploadNew, types.ActionUploadUpdate, types.ActionUploadConflict:
@@ -278,6 +278,8 @@ func main() {
 									status.Deletions++
 								case types.ActionCreateLocalFolder:
 									status.Folders++
+								case types.ActionMoveRemote, types.ActionMoveLocal:
+									status.Moves++
 								}
 							}
 						})

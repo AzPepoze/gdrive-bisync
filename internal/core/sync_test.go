@@ -115,7 +115,7 @@ func TestShouldDeleteRemoteDirectory_WhenLocalChildrenExist_ReturnsFalse(t *test
 
 func TestPlanSyncTasksCreatesMissingLocalRemoteFolder(t *testing.T) {
 	remoteFiles := types.DriveFileMap{"Yo": {ID: "folder-id", Path: "Yo", IsDirectory: true}}
-	tasks := planSync(types.LocalFileMap{}, remoteFiles, map[string]*types.FileMetadata{}, nil).tasks
+	tasks := planSync(types.LocalFileMap{}, remoteFiles, map[string]*types.FileMetadata{}, nil, nil).tasks
 	if len(tasks) != 1 || tasks[0].Action != types.ActionCreateLocalFolder || tasks[0].FilePath != "Yo" {
 		t.Fatalf("unexpected tasks: %#v", tasks)
 	}
@@ -124,7 +124,7 @@ func TestPlanSyncTasksCreatesMissingLocalRemoteFolder(t *testing.T) {
 func TestPlanSyncTasksDoesNotRecreatePreviouslyDeletedLocalFolder(t *testing.T) {
 	remoteFiles := types.DriveFileMap{"Yo": {ID: "folder-id", Path: "Yo", IsDirectory: true}}
 	metadata := map[string]*types.FileMetadata{"Yo": {}}
-	tasks := planSync(types.LocalFileMap{}, remoteFiles, metadata, nil).tasks
+	tasks := planSync(types.LocalFileMap{}, remoteFiles, metadata, nil, nil).tasks
 	if len(tasks) != 1 || tasks[0].Action != types.ActionDeleteRemote {
 		t.Fatalf("unexpected tasks: %#v", tasks)
 	}

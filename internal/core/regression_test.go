@@ -44,11 +44,13 @@ type memoryDrive struct {
 	changes     []string
 	nextID      int
 	failUploads map[string]error
+	failMoves   map[string]error
+	moveCalls   []string
 	fullScans   int
 }
 
 func newMemoryDrive() *memoryDrive {
-	return &memoryDrive{files: map[string]*memoryFile{}, failUploads: map[string]error{}}
+	return &memoryDrive{files: map[string]*memoryFile{}, failUploads: map[string]error{}, failMoves: map[string]error{}}
 }
 
 func (d *memoryDrive) add(parent, name, content, mime string) string {
@@ -86,24 +88,41 @@ func (d *memoryDrive) isTrashed(file *memoryFile) bool {
 	return false
 }
 
+// pathOf returns the path of a file under the sync root, and false for files outside it.
+func (d *memoryDrive) pathOf(file *memoryFile) (string, bool) {
+	path, parent := file.name, d.files[file.parent]
+	root := file.parent
+	for parent != nil {
+		path = parent.name + "/" + path
+		root = parent.parent
+		parent = d.files[parent.parent]
+	}
+	return path, root == memoryRootID
+}
+
 func (d *memoryDrive) paths() map[string]string {
 	found := map[string]string{}
 	for _, file := range d.files {
 		if d.isTrashed(file) {
 			continue
 		}
-		path, parent := file.name, d.files[file.parent]
-		root := file.parent
-		for parent != nil {
-			path = parent.name + "/" + path
-			root = parent.parent
-			parent = d.files[parent.parent]
-		}
-		if root == memoryRootID {
+		if path, underRoot := d.pathOf(file); underRoot {
 			found[path] = file.content
 		}
 	}
 	return found
+}
+
+func (d *memoryDrive) idAt(path string) string {
+	for _, file := range d.files {
+		if d.isTrashed(file) {
+			continue
+		}
+		if filePath, underRoot := d.pathOf(file); underRoot && filePath == path {
+			return file.id
+		}
+	}
+	return ""
 }
 
 func checksum(content string) string {
@@ -206,6 +225,23 @@ func (d *memoryDrive) CreateFolder(_ context.Context, request api.CreateFolderRe
 	defer d.mu.Unlock()
 	id := d.add(request.ParentFolderID, request.FolderName, "", folderMime)
 	return api.BuildDriveFile(request.RemotePath, d.item(d.files[id])), nil
+}
+
+func (d *memoryDrive) MoveRemoteFile(_ context.Context, id, newName, _, newParentID string) (*types.DriveFile, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := d.failMoves[id]; err != nil {
+		return nil, err
+	}
+	if newParentID == "root" {
+		newParentID = memoryRootID
+	}
+	d.moveCalls = append(d.moveCalls, id)
+	d.edit(id, func(file *memoryFile) {
+		file.name = newName
+		file.parent = newParentID
+	})
+	return api.BuildDriveFile("", d.item(d.files[id])), nil
 }
 
 func (d *memoryDrive) TrashRemoteFile(_ context.Context, id string) error {

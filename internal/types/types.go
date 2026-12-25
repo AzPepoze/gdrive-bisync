@@ -73,6 +73,8 @@ const (
 	ActionCreateLocalFolder
 	ActionSkipIdentical
 	ActionSkipNoChange
+	ActionMoveRemote
+	ActionMoveLocal
 )
 
 func (s SyncAction) String() string {
@@ -87,10 +89,14 @@ func (s SyncAction) String() string {
 		"CREATE_LOCAL_FOLDER",
 		"SKIP_IDENTICAL",
 		"SKIP_NO_CHANGE",
+		"MOVE_REMOTE",
+		"MOVE_LOCAL",
 	}[s]
 }
 
+// SyncTask.FilePath is the old path for moves, and NewPath is the path after the move.
 type SyncTask struct {
 	Action   SyncAction
 	FilePath string
+	NewPath  string
 }

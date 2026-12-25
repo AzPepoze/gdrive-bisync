@@ -20,6 +20,7 @@ type DriveClient interface {
 	DownloadFile(ctx context.Context, request DownloadFileRequest) error
 	UploadOrUpdateFile(ctx context.Context, request UploadFileRequest) (*types.DriveFile, error)
 	CreateFolder(ctx context.Context, request CreateFolderRequest) (*types.DriveFile, error)
+	MoveRemoteFile(ctx context.Context, fileID, newName, oldParentID, newParentID string) (*types.DriveFile, error)
 	TrashRemoteFile(ctx context.Context, fileID string) error
 	UntrashRemoteFile(ctx context.Context, fileID string) error
 }

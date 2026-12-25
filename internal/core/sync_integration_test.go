@@ -119,6 +119,10 @@ func (f *fakeDriveService) CreateFolder(_ context.Context, request api.CreateFol
 	}, nil
 }
 
+func (f *fakeDriveService) MoveRemoteFile(_ context.Context, fileID, newName, _, _ string) (*types.DriveFile, error) {
+	return &types.DriveFile{ID: fileID, Name: newName}, nil
+}
+
 func (f *fakeDriveService) TrashRemoteFile(_ context.Context, fileID string) error {
 	if f.trashErr != nil {
 		return f.trashErr

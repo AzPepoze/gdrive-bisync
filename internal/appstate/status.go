@@ -28,6 +28,7 @@ type Status struct {
 	Downloads        int       `json:"downloads"`
 	Deletions        int       `json:"deletions"`
 	Folders          int       `json:"folders"`
+	Moves            int       `json:"moves"`
 	FailedTasks      int       `json:"failedTasks"`
 	CurrentOperation string    `json:"currentOperation,omitempty"`
 	WatcherHealthy   bool      `json:"watcherHealthy"`

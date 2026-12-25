@@ -50,6 +50,15 @@ func (set pathSet) has(path string) bool {
 	return ok
 }
 
+func (set pathSet) covers(path string) bool {
+	for current := path; current != "." && current != string(os.PathSeparator); current = filepath.Dir(current) {
+		if set.has(current) {
+			return true
+		}
+	}
+	return false
+}
+
 func (set pathSet) addAncestors(path string) {
 	for parent := filepath.Dir(path); parent != "." && parent != string(os.PathSeparator); parent = filepath.Dir(parent) {
 		if set.has(parent) {
@@ -107,7 +116,7 @@ func (p *planner) keepParents(path string, onLocal, onRemote bool) {
 // Planning
 // ============================
 
-func planSync(localFiles types.LocalFileMap, remoteFiles types.DriveFileMap, metadata map[string]*types.FileMetadata, ignoreRegexps []*regexp.Regexp) syncPlan {
+func planSync(localFiles types.LocalFileMap, remoteFiles types.DriveFileMap, metadata map[string]*types.FileMetadata, ignoreRegexps []*regexp.Regexp, skipped pathSet) syncPlan {
 	p := &planner{
 		localFiles:      localFiles,
 		remoteFiles:     remoteFiles,
@@ -127,6 +136,8 @@ func planSync(localFiles types.LocalFileMap, remoteFiles types.DriveFileMap, met
 		switch {
 		case shouldIgnorePath(path, ignoreRegexps):
 			continue
+		case skipped.covers(path):
+			p.keepParents(path, local != nil, remote != nil)
 		case isHeld(path, localFiles, remoteFiles):
 			if local != nil && remote != nil {
 				logger.Warn("Skipping a path that can't be synced, for example a Google Doc or a folder link", "path", path)
