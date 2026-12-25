@@ -27,7 +27,7 @@ build() {
   export CGO_CXXFLAGS="$CXXFLAGS"
   export CGO_LDFLAGS="$LDFLAGS"
   export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-  go build -ldflags "-linkmode=external" -o "$pkgname" ./cmd/gdrive-bisync
+  go build -ldflags "-linkmode=external -X gdrive-bisync/internal/update.Version=$pkgver" -o "$pkgname" ./cmd/gdrive-bisync
 }
 
 check() {

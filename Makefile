@@ -4,6 +4,8 @@ RELEASE_DIR := release
 LOG_DIR := logs
 CONFIG_EXAMPLE := config/config.example.json
 GO_CACHE_DIR ?= /tmp/gocache
+VERSION ?= $(shell git describe --tags --always 2>/dev/null)
+LDFLAGS := -X gdrive-bisync/internal/update.Version=$(VERSION)
 
 .PHONY: all clean linux windows release build dev test race vet lint format-check mod-check build-check check
 
@@ -11,7 +13,7 @@ all: release
 
 dev:
 	@echo "Starting development server..."
-	go run cmd/gdrive-bisync/main.go $(ARGS)
+	go run ./cmd/gdrive-bisync $(ARGS)
 
 test:
 	@echo "Running tests..."
@@ -44,9 +46,9 @@ mod-check:
 
 build-check:
 	@echo "Building Linux binary..."
-	GOCACHE=$(GO_CACHE_DIR) go build -trimpath -o /tmp/gdrive-bisync-check ./cmd/gdrive-bisync
+	GOCACHE=$(GO_CACHE_DIR) go build -trimpath -ldflags "$(LDFLAGS)" -o /tmp/gdrive-bisync-check ./cmd/gdrive-bisync
 	@echo "Building Windows binary..."
-	GOCACHE=$(GO_CACHE_DIR) GOOS=windows GOARCH=amd64 go build -trimpath -o /tmp/gdrive-bisync-check.exe ./cmd/gdrive-bisync
+	GOCACHE=$(GO_CACHE_DIR) GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o /tmp/gdrive-bisync-check.exe ./cmd/gdrive-bisync
 
 check: format-check mod-check lint test race vet build-check
 	@echo "All checks passed."
@@ -54,14 +56,14 @@ check: format-check mod-check lint test race vet build-check
 linux:
 	@echo "Building for Linux (amd64)..."
 	@mkdir -p $(DIST_DIR)/linux/config
-	GOOS=linux GOARCH=amd64 go build -o $(DIST_DIR)/linux/$(APP_NAME) cmd/gdrive-bisync/main.go
+	GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/linux/$(APP_NAME) ./cmd/gdrive-bisync
 	@cp $(CONFIG_EXAMPLE) $(DIST_DIR)/linux/config/
 	@echo "Linux build ready in $(DIST_DIR)/linux"
 
 windows:
 	@echo "Building for Windows (amd64)..."
 	@mkdir -p $(DIST_DIR)/windows/config
-	GOOS=windows GOARCH=amd64 go build -o $(DIST_DIR)/windows/$(APP_NAME).exe cmd/gdrive-bisync/main.go
+	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(DIST_DIR)/windows/$(APP_NAME).exe ./cmd/gdrive-bisync
 	@cp $(CONFIG_EXAMPLE) $(DIST_DIR)/windows/config/
 	@echo "Windows build ready in $(DIST_DIR)/windows"
 
