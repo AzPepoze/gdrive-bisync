@@ -22,8 +22,12 @@ import (
 	"gdrive-bisync/internal/store"
 	"gdrive-bisync/internal/tui"
 	"gdrive-bisync/internal/types"
+	"gdrive-bisync/internal/update"
 	"gdrive-bisync/internal/utils"
 )
+
+// setupErrorExitCode tells systemd not to restart, because only the user can fix the problem.
+const setupErrorExitCode = 2
 
 func main() {
 	setupFlag := pflag.BoolP("setup", "s", false, "Run authentication setup")
@@ -67,7 +71,7 @@ func main() {
 		logger.Init(true)
 		defer logger.Close()
 		logger.Error("Failed to load config", "error", err)
-		os.Exit(1)
+		os.Exit(setupErrorExitCode)
 	}
 
 	showLogs := *showLogsFlag || cfg.ShowLogs || *dryRunFlag
@@ -87,7 +91,7 @@ func main() {
 	resolvedLocalPath := utils.ResolvePath(cfg.LocalSyncPath)
 	if resolvedLocalPath == "" || cfg.RemoteFolderID == "" {
 		logger.Error("Error: LOCAL_SYNC_PATH and REMOTE_FOLDER_ID must be configured.")
-		os.Exit(1)
+		os.Exit(setupErrorExitCode)
 	}
 
 	if !*dryRunFlag {
@@ -107,7 +111,10 @@ func main() {
 		os.Exit(1)
 	}
 	if shouldOpenTUI(pflag.NFlag(), stdoutIsTerminal()) || *tuiFlag {
-		if err := tui.RunTerminal(runtimePaths, resolvedLocalPath, cfg); err != nil {
+		logger.SilenceConsole()
+		err := tui.RunTerminal(runtimePaths, resolvedLocalPath, cfg)
+		logger.Init(showLogs)
+		if err != nil {
 			logger.Error("TUI failed", "error", err)
 			os.Exit(1)
 		}
@@ -121,6 +128,9 @@ func main() {
 		}
 		status.Paused = appstate.IsPaused(runtimePaths.PauseFile)
 		fmt.Printf("state=%s pid=%d paused=%v tasks=%d last_sync=%s error=%q\n", status.State, status.PID, status.Paused, status.TaskCount, status.LastSyncFinished.Format(time.RFC3339), status.LastError)
+		if status.UpdateMessage != "" {
+			fmt.Println(status.UpdateMessage)
+		}
 		return
 	}
 	if *pauseFlag || *resumeFlag {
@@ -139,7 +149,7 @@ func main() {
 	instanceLock, err := appstate.AcquireInstanceLock(runtimePaths.LockFile)
 	if err != nil {
 		logger.Error("Another gdrive-bisync process is already running", "error", err)
-		os.Exit(2)
+		os.Exit(setupErrorExitCode)
 	}
 	defer func() { _ = instanceLock.Close() }()
 	eventJournal, eventErr := appstate.OpenEventJournal(runtimePaths.EventsFile)
@@ -163,7 +173,7 @@ func main() {
 		}
 	}
 
-	if *forceFlag {
+	if *forceFlag && !*dryRunFlag {
 		logger.Info("Force flag detected. Resetting state...", "db", dbPath)
 		if err := os.Remove(dbPath); err != nil && !os.IsNotExist(err) {
 			logger.Warn("Failed to remove database file", "error", err)
@@ -184,7 +194,7 @@ func main() {
 		logger.Error("Authentication failed", "error", err)
 		desktopNotifier.Critical("authentication", "Google Drive authentication failed", err.Error())
 		logger.Info("Please run with --setup to configure authentication.")
-		os.Exit(1)
+		os.Exit(setupErrorExitCode)
 	}
 
 	driveService, err := api.NewDriveService(authClient)
@@ -204,13 +214,15 @@ func main() {
 		defer func() { _ = dbStore.Close() }()
 	}
 	sharedState := loadSharedState(dbStore, cfg)
-	runtimeStatus := appstate.Status{PID: os.Getpid(), State: "starting", StartedAt: time.Now(), WatcherHealthy: true, Notifications: cfg.DesktopNotifications}
+	runtimeStatus := appstate.Status{PID: os.Getpid(), State: "starting", StartedAt: time.Now(), WatcherHealthy: true, Notifications: cfg.DesktopNotifications, Version: update.Version}
+	updates := newUpdateMonitor(runtimePaths.UpdateFile, desktopNotifier)
 	var statusMu sync.Mutex
 	writeStatus := func(update func(*appstate.Status)) {
 		statusMu.Lock()
 		defer statusMu.Unlock()
 		update(&runtimeStatus)
 		runtimeStatus.Paused = appstate.IsPaused(runtimePaths.PauseFile)
+		runtimeStatus.UpdateMessage = updates.message()
 		if err := appstate.WriteStatus(runtimePaths.StatusFile, runtimeStatus); err != nil {
 			logger.Warn("Failed to write runtime status", "error", err)
 		}
@@ -224,6 +236,11 @@ func main() {
 		effectiveDryRun := *dryRunFlag || requestDryRun
 		if appstate.IsPaused(runtimePaths.PauseFile) && !effectiveDryRun {
 			writeStatus(func(status *appstate.Status) { status.State = "paused" })
+			return
+		}
+		if updates.blocked() && !effectiveDryRun {
+			logger.Warn("Sync skipped", "reason", updates.message())
+			writeStatus(func(status *appstate.Status) { status.State = appstate.StateUpdateRequired })
 			return
 		}
 		writeStatus(func(status *appstate.Status) {
@@ -307,13 +324,28 @@ func main() {
 		}
 	}
 
+	if !*dryRunFlag {
+		updates.check()
+		go updates.run(
+			func() { writeStatus(func(*appstate.Status) {}) },
+			func() {
+				syncRunMu.Lock()
+				sharedState.RunMutation(func() {
+					writeStatus(func(status *appstate.Status) { status.State = "stopped" })
+					_ = dbStore.Close()
+					os.Exit(update.RestartExitCode)
+				})
+			},
+		)
+	}
+
 	runSync(false)
 	if *dryRunFlag {
 		writeStatus(func(status *appstate.Status) { status.State = "stopped" })
 		return
 	}
 
-	go core.WatchLocalFiles(resolvedLocalPath, driveService, sharedState, cfg, dbStore, func() bool { return appstate.IsPaused(runtimePaths.PauseFile) }, func(err error) {
+	go core.WatchLocalFiles(resolvedLocalPath, driveService, sharedState, cfg, dbStore, func() bool { return appstate.IsPaused(runtimePaths.PauseFile) || updates.blocked() }, func(err error) {
 		writeStatus(func(status *appstate.Status) { status.WatcherHealthy = false })
 		desktopNotifier.Critical("watcher", "Google Drive live sync failed", err.Error())
 	})

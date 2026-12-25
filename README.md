@@ -91,6 +91,16 @@ The dashboard shows sync health, progress, recent activity, logs, trash, and saf
 | `?` | Help |
 | `q` | Close the dashboard |
 
+## Updates
+
+gdrive-bisync checks for a new release when it starts and every 6 hours.
+
+- **New release found:** you get a notification, and syncing continues for 24 hours after the release was published.
+- **After 24 hours:** syncing stops until you update. The dashboard, `--status`, `--dry-run` and trash restore keep working.
+- **No internet or GitHub is down:** syncing continues, unless the last successful check already requires an update.
+
+Update the same way you installed it. The background service restarts by itself within a few minutes. If you started gdrive-bisync yourself, restart it.
+
 ## Useful commands
 
 | Command | What it does |
@@ -148,16 +158,39 @@ Common optional settings:
 | `MAX_DELETION_PERCENT` | `5` | Maximum deletion percentage |
 | `DATABASE_BACKUP_COUNT` | `5` | Number of state backups to keep |
 | `DESKTOP_NOTIFICATIONS` | `true` | Show important Linux notifications |
-| `ignore` | `node_modules` | Extra path patterns to ignore |
+| `ignore` | dependency and cache folders | Path patterns to ignore. Your list replaces the default one |
 
 See [config/config.example.json](config/config.example.json) for every setting.
 
 ## Safety
 
 - Use `--dry-run` whenever you are unsure.
-- Large deletion plans stop automatically.
+- Large deletions are held back while everything else keeps syncing. Every file in a deleted folder counts.
+- If a file changed on both sides and the Drive version wins, your local version goes to recoverable trash.
 - Local deletions go to recoverable trash.
 - Remote deletions use Google Drive trash.
 - Downloads and sync-state updates are atomic.
+
+### Allow a large deletion
+
+Check the plan first, then run one sync without the limit:
+
+```bash
+systemctl --user stop gdrive-bisync
+gdrive-bisync --dry-run
+gdrive-bisync --allow-unsafe-deletes --show-logs
+```
+
+Press `Ctrl+C` after `Sync cycle finished`, then start the service again:
+
+```bash
+systemctl --user start gdrive-bisync
+```
+
+## What is not synced
+
+- Google Docs, Sheets, Slides and shortcuts. They stay on Drive, and so does the folder they are in.
+- Links to folders. Links to files are synced as normal files.
+- Drive files with `/` in their name.
 
 For development information, see [CONTRIBUTING.md](CONTRIBUTING.md).

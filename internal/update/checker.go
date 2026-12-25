@@ -106,7 +106,7 @@ func (checker *Checker) fetchLatest(ctx context.Context) (releaseResponse, error
 	if err != nil {
 		return releaseResponse{}, fmt.Errorf("check latest release: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return releaseResponse{}, fmt.Errorf("check latest release: unexpected status %s", response.Status)
 	}

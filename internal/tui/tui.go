@@ -218,7 +218,7 @@ func (model Model) header(width int) string {
 	if model.statusError != nil {
 		state = "OFFLINE"
 		color = red
-	} else if model.status.State == "error" {
+	} else if model.status.State == "error" || model.status.State == appstate.StateUpdateRequired {
 		color = red
 	} else if model.status.State == "paused" {
 		color = yellow
@@ -237,7 +237,12 @@ func (model Model) header(width int) string {
 	if utf8.RuneCountInString(strings.Join(plain, "  ")) > width {
 		tabLine = truncate(strings.Join(plain, "  "), width)
 	}
-	return titleStyle.Render("gdrive-bisync") + "  " + lipgloss.NewStyle().Bold(true).Foreground(color).Render("● "+state) + "\n" + tabLine
+	title := titleStyle.Render("gdrive-bisync") + "  " + lipgloss.NewStyle().Bold(true).Foreground(color).Render("● "+state)
+	if model.status.UpdateMessage != "" {
+		notice := truncate(model.status.UpdateMessage, width-lipgloss.Width(title)-2)
+		title += "  " + lipgloss.NewStyle().Foreground(yellow).Render(notice)
+	}
+	return title + "\n" + tabLine
 }
 
 func (model Model) overview(width int) string {

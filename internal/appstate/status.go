@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// StateUpdateRequired means syncing is stopped until a newer version is installed.
+const StateUpdateRequired = "update-required"
+
 type Status struct {
 	PID              int       `json:"pid"`
 	State            string    `json:"state"`
@@ -30,6 +33,8 @@ type Status struct {
 	WatcherHealthy   bool      `json:"watcherHealthy"`
 	Notifications    bool      `json:"notifications"`
 	DryRun           bool      `json:"dryRun"`
+	Version          string    `json:"version,omitempty"`
+	UpdateMessage    string    `json:"updateMessage,omitempty"`
 }
 
 func WriteStatus(path string, status Status) error {

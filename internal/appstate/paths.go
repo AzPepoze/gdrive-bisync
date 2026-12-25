@@ -13,6 +13,7 @@ type Paths struct {
 	EventsFile  string
 	SyncNowFile string
 	DryRunFile  string
+	UpdateFile  string
 }
 
 func DefaultPaths() (Paths, error) {
@@ -29,6 +30,7 @@ func DefaultPaths() (Paths, error) {
 		EventsFile:  filepath.Join(directory, "events.jsonl"),
 		SyncNowFile: filepath.Join(directory, "sync-now"),
 		DryRunFile:  filepath.Join(directory, "dry-run"),
+		UpdateFile:  filepath.Join(directory, "update.json"),
 	}, nil
 }
 

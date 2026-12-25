@@ -117,6 +117,7 @@ Include:
 | `internal/store` | Sync database and backups |
 | `internal/services` | Logging, notifications, scanning, and systemd |
 | `internal/tui` | Bubble Tea dashboard |
+| `internal/update` | Release check, version block, and detection of a replaced program file |
 | `internal/utils` | Trash, restore, and path helpers |
 | `packaging/systemd` | The systemd user service shipped by packages and release archives |
 | `packaging/arch` | Arch `PKGBUILD`s: `gdrive-bisync` (release tag) and `gdrive-bisync-git` (latest commit) |
@@ -144,11 +145,21 @@ Try a release locally without publishing:
 go run github.com/goreleaser/goreleaser/v2@latest release --snapshot --clean --skip=publish
 ```
 
+Every build sets its version with `-ldflags "-X gdrive-bisync/internal/update.Version=X.Y.Z"`. A build without it never checks for updates.
+
+A published release stops syncing on all older versions after 24 hours, so publish the packages soon after the tag.
+
 When you tag a new release, update `pkgver` and the first `sha256sums` entry in `packaging/arch/gdrive-bisync/PKGBUILD`. Get the sum with:
 
 ```bash
 curl -sL https://github.com/AzPepoze/gdrive-bisync/archive/refs/tags/vX.Y.Z.tar.gz | sha256sum
 ```
+
+## Sync state
+
+- `FileMetadata.RemoteMD5Checksum` is the content that was last equal on both sides. Both sides are compared with it. The `Local*` fields only save the hash of the local file.
+- Raise `scanVersion` in `internal/core/scope.go` when older versions may have saved an incomplete Drive file list. It forces one full scan after the update.
+- `internal/core/regression_test.go` has an in-memory Drive for tests that run several sync cycles.
 
 ## Safety expectations
 
