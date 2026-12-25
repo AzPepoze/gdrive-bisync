@@ -442,6 +442,58 @@ func TestSyncKeepsLocalFileWhenOneOfTwoDuplicatesIsTrashed(t *testing.T) {
 	b.assertDrive("twin.txt", "first")
 }
 
+func TestSyncFindsSecondDuplicateAfterLocalMoveTrashesTheFirst(t *testing.T) {
+	b := newSyncBench(t)
+	b.write("twin.txt", "first")
+	b.sync()
+	b.drive.add(memoryRootID, "twin.txt", "second", "text/plain")
+	b.sync()
+	if err := os.Rename(filepath.Join(b.root, "twin.txt"), filepath.Join(b.root, "moved.txt")); err != nil {
+		t.Fatal(err)
+	}
+	b.sync()
+	b.sync()
+	b.assertDrive("moved.txt", "second")
+	b.assertLocal("twin.txt", "first")
+	b.assertDrive("twin.txt", "first")
+}
+
+func TestSyncFollowsChangesInBothFoldersWithTheSameName(t *testing.T) {
+	b := newSyncBench(t)
+	first := b.drive.add(memoryRootID, "twin", "", folderMime)
+	second := b.drive.add(memoryRootID, "twin", "", folderMime)
+	b.sync()
+
+	b.drive.add(first, "one.txt", "one", "text/plain")
+	b.drive.add(second, "two.txt", "two", "text/plain")
+	b.sync()
+	b.assertLocal("twin/one.txt", "one")
+	b.assertLocal("twin/two.txt", "two")
+
+	for _, folder := range []string{first, second} {
+		b.drive.edit(folder, func(file *memoryFile) { file.trashed = true })
+		b.sync()
+	}
+	for _, name := range []string{"twin/one.txt", "twin/two.txt"} {
+		if _, err := os.Stat(filepath.Join(b.root, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s must follow its folder to the trash (%v)", name, err)
+		}
+	}
+}
+
+func TestSyncTakesDriveFileThatReplacedUnchangedNestedFolder(t *testing.T) {
+	b := newSyncBench(t)
+	b.write("a/b/c/deep.txt", "deep")
+	b.sync()
+	b.write("elsewhere.txt", "unrelated")
+	parent := b.remote["a"].ID
+	b.drive.edit(b.remote["a/b"].ID, func(file *memoryFile) { file.trashed = true })
+	b.drive.add(parent, "b", "now a file", "text/plain")
+	b.sync()
+	b.assertLocal("a/b", "now a file")
+	b.assertDrive("a/b", "now a file")
+}
+
 func TestSyncSkipsGoogleDocsAndKeepsTheirFolder(t *testing.T) {
 	b := newSyncBench(t)
 	folder := b.drive.add(memoryRootID, "Docs", "", folderMime)

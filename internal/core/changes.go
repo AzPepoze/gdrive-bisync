@@ -49,6 +49,7 @@ func applyChanges(changes []*drive.Change, remoteFiles types.DriveFileMap, rootF
 	}
 
 	latest := latestChanges(changes)
+	applier.needsFullScan = applier.mayTouchHiddenFolder(latest)
 	for _, change := range latest {
 		if isRemoval(change) {
 			applier.remove(change.FileId)
@@ -61,6 +62,35 @@ func applyChanges(changes []*drive.Change, remoteFiles types.DriveFileMap, rootF
 		}
 	}
 	return applier.needsFullScan
+}
+
+// mayTouchHiddenFolder reports changes that may belong to a folder missing from the list,
+// because the list keeps only one of several folders with the same name.
+func (applier *changeApplier) mayTouchHiddenFolder(changes []*drive.Change) bool {
+	if !hasDuplicateFolder(applier.remoteFiles) {
+		return false
+	}
+	for _, change := range changes {
+		if _, known := applier.pathByID[change.FileId]; known {
+			continue
+		}
+		if isRemoval(change) || change.File == nil {
+			return true
+		}
+		if _, inScope := applier.pathFor(change.File); !inScope {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDuplicateFolder(remoteFiles types.DriveFileMap) bool {
+	for _, file := range remoteFiles {
+		if file.IsDirectory && file.HasDuplicate {
+			return true
+		}
+	}
+	return false
 }
 
 func isRemoval(change *drive.Change) bool {

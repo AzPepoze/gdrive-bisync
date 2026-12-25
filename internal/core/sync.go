@@ -59,6 +59,7 @@ func Sync(
 
 	plan := planSync(localFiles, remoteFiles, metadata, cfg.IgnoreRegexps)
 	deletions := plannedDeletions(plan, localFiles, remoteFiles)
+	remoteDuplicates := duplicatePaths(remoteFiles)
 	limitErr := validateDeletionSafety(deletions, localFiles, remoteFiles, cfg, options.AllowUnsafeDeletes)
 
 	var conflictErr error
@@ -78,12 +79,18 @@ func Sync(
 		options.OnTasks(tasks)
 	}
 
+	trashesDuplicate := limitErr == nil && trashesOneOfDuplicates(deletions, remoteDuplicates)
 	folderErr := createRemoteFolders(ctx, driveService, plan.newRemoteFolders, remoteFiles, metadata, cfg.RemoteFolderID, options.DryRun)
 	var tasksErr error
 	if folderErr == nil || !api.IsConnectionError(folderErr) {
 		executor := NewExecutor(driveService, remoteFiles, metadata, cfg, resolvedLocalPath, sharedState, options.DryRun)
 		executor.SetTaskCompleteCallback(options.OnTaskComplete)
 		tasksErr = executor.ExecuteTasks(tasks)
+	}
+
+	if trashesDuplicate && !options.DryRun {
+		logger.Info("Trashed one of several Drive items with the same name. The next sync scans Drive in full to find the others.")
+		*pageToken = ""
 	}
 
 	// The state describes each finished item, so it is saved even when other items failed.
@@ -98,6 +105,25 @@ func Sync(
 	logger.Info("Sync cycle finished.")
 	logger.Info("--------------------------------------------------")
 	return nil
+}
+
+func duplicatePaths(remoteFiles types.DriveFileMap) pathSet {
+	duplicates := make(pathSet)
+	for path, file := range remoteFiles {
+		if file.HasDuplicate {
+			duplicates[path] = struct{}{}
+		}
+	}
+	return duplicates
+}
+
+func trashesOneOfDuplicates(deletions []types.SyncTask, duplicates pathSet) bool {
+	for _, deletion := range deletions {
+		if deletion.Action == types.ActionDeleteRemote && duplicates.has(deletion.FilePath) {
+			return true
+		}
+	}
+	return false
 }
 
 func joinSyncErrors(limitErr, conflictErr, folderErr, tasksErr, saveErr error) error {
