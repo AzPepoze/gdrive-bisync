@@ -3,6 +3,7 @@ package scanner
 import (
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -31,6 +32,9 @@ func GetLocalFilesRecursive(rootPath string, ignoreRegexps []*regexp.Regexp, met
 
 	err := filepath.Walk(rootPath, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
+			if path != rootPath && errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 
@@ -64,6 +68,13 @@ func GetLocalFilesRecursive(rootPath string, ignoreRegexps []*regexp.Regexp, met
 			return nil
 		}
 
+		info, syncable := resolveFileInfo(path, info)
+		if !syncable {
+			logger.Debug("Skipping item that is not a regular file", "path", relPath)
+			fileMap[relPath] = &types.LocalFile{Path: relPath, ModTime: info.ModTime(), Unsyncable: true}
+			return nil
+		}
+
 		localFile := &types.LocalFile{
 			Path:        relPath,
 			ModTime:     info.ModTime(),
@@ -79,6 +90,21 @@ func GetLocalFilesRecursive(rootPath string, ignoreRegexps []*regexp.Regexp, met
 	})
 
 	return fileMap, err
+}
+
+// resolveFileInfo follows a symlink to a file. Other links, sockets, pipes and devices can't be synced.
+func resolveFileInfo(path string, info os.FileInfo) (os.FileInfo, bool) {
+	if info.IsDir() || info.Mode().IsRegular() {
+		return info, true
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return info, false
+	}
+	target, err := os.Stat(path)
+	if err != nil || !target.Mode().IsRegular() {
+		return info, false
+	}
+	return target, true
 }
 
 func cachedMD5(absolutePath string, relPath string, info os.FileInfo, metadata map[string]*types.FileMetadata) string {

@@ -56,6 +56,14 @@ func upsertRemoteMetadata(metadata map[string]*types.FileMetadata, path string, 
 	metadata[path] = &types.FileMetadata{RemoteMD5Checksum: remoteMD5}
 }
 
+func recordUploadedFile(metadata map[string]*types.FileMetadata, path string, uploadedFrom os.FileInfo, md5Checksum string) {
+	upsertRemoteMetadata(metadata, path, md5Checksum)
+	record := metadata[path]
+	record.LocalMD5Checksum = md5Checksum
+	record.LocalModTime = uploadedFrom.ModTime()
+	record.LocalSize = uploadedFrom.Size()
+}
+
 func recordDownloadedFile(metadata map[string]*types.FileMetadata, path string, localFilePath string, remoteMD5 string) {
 	upsertRemoteMetadata(metadata, path, remoteMD5)
 	info, err := os.Stat(localFilePath)

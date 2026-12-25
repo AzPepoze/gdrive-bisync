@@ -18,7 +18,7 @@ func TestApplyChangesRemoteDeletionRetainsMetadataForReconciliation(t *testing.T
 		"notes.txt": {RemoteMD5Checksum: "previous-remote-md5", LocalMD5Checksum: "local-md5"},
 	}
 
-	applyChanges([]*drive.Change{{FileId: "remote-notes", Removed: true}}, remoteFiles, metadata, "root", nil)
+	applyChanges([]*drive.Change{{FileId: "remote-notes", Removed: true}}, remoteFiles, "root", nil)
 
 	if remoteFiles["notes.txt"] != nil {
 		t.Fatal("expected remote record to be removed")
@@ -48,7 +48,7 @@ type applyChangesCase struct {
 }
 
 func applyChangesThenDetermine(c applyChangesCase) (*types.FileMetadata, types.SyncAction) {
-	applyChanges([]*drive.Change{c.change}, c.remoteFiles, c.metadata, testRootFolderID, nil)
+	applyChanges([]*drive.Change{c.change}, c.remoteFiles, testRootFolderID, nil)
 	return c.metadata[c.path], DetermineSyncAction(c.path, c.localFile, c.remoteFiles[c.path], c.metadata)
 }
 
@@ -88,9 +88,9 @@ func TestApplyChangesThenDetermineSyncAction(t *testing.T) {
 				"n.txt": {ID: "f1", Path: "n.txt", MD5Checksum: "old"},
 			},
 			metadata: map[string]*types.FileMetadata{
-				"n.txt": {RemoteMD5Checksum: "old", LocalMD5Checksum: "loc"},
+				"n.txt": {RemoteMD5Checksum: "old", LocalMD5Checksum: "old"},
 			},
-			localFile:       &types.LocalFile{Path: "n.txt", MD5Checksum: "loc", ModTime: testModTime},
+			localFile:       &types.LocalFile{Path: "n.txt", MD5Checksum: "old", ModTime: testModTime},
 			path:            "n.txt",
 			wantHasMetadata: true,
 			wantRemoteMD5:   "old",
@@ -106,7 +106,7 @@ func TestApplyChangesThenDetermineSyncAction(t *testing.T) {
 				"n.txt": {ID: "f1", Path: "n.txt", MD5Checksum: "old"},
 			},
 			metadata: map[string]*types.FileMetadata{
-				"n.txt": {RemoteMD5Checksum: "old", LocalMD5Checksum: "loc"},
+				"n.txt": {RemoteMD5Checksum: "old", LocalMD5Checksum: "old"},
 			},
 			localFile:       &types.LocalFile{Path: "n.txt", MD5Checksum: "loc2", ModTime: testModTime},
 			path:            "n.txt",

@@ -120,7 +120,7 @@ func TestDetermineSyncAction_WhenRemoteMissingAndLocalEmptyFileRecentlyTouched_S
 	now := time.Now()
 	metadata := map[string]*types.FileMetadata{
 		"a.txt": {
-			RemoteMD5Checksum: "remote-md5",
+			RemoteMD5Checksum: "d41d8cd98f00b204e9800998ecf8427e",
 			LocalMD5Checksum:  "d41d8cd98f00b204e9800998ecf8427e",
 			LocalModTime:      now,
 		},
@@ -142,7 +142,7 @@ func TestDetermineSyncAction_WhenRemoteMissingAndLocalEmptyFileUnchanged_Deletes
 	now := time.Now()
 	metadata := map[string]*types.FileMetadata{
 		"a.txt": {
-			RemoteMD5Checksum: "remote-md5",
+			RemoteMD5Checksum: "d41d8cd98f00b204e9800998ecf8427e",
 			LocalMD5Checksum:  "d41d8cd98f00b204e9800998ecf8427e",
 			LocalModTime:      now,
 		},
@@ -191,14 +191,14 @@ func TestDetermineSyncAction_WhenLocalOnlyAndLocalUnchanged_DeletesLocal(t *test
 	metadata := map[string]*types.FileMetadata{
 		"a.txt": {
 			RemoteMD5Checksum: "remote-md5",
-			LocalMD5Checksum:  "local-md5",
+			LocalMD5Checksum:  "remote-md5",
 			LocalModTime:      now,
 		},
 	}
 
 	action := DetermineSyncAction(
 		"a.txt",
-		&types.LocalFile{Path: "a.txt", MD5Checksum: "local-md5", ModTime: now},
+		&types.LocalFile{Path: "a.txt", MD5Checksum: "remote-md5", ModTime: now},
 		nil,
 		metadata,
 	)
@@ -235,14 +235,14 @@ func TestDetermineSyncAction_WhenBothExistAndOnlyRemoteChanged_DownloadsUpdate(t
 	metadata := map[string]*types.FileMetadata{
 		"a.txt": {
 			RemoteMD5Checksum: "old-remote-md5",
-			LocalMD5Checksum:  "local-md5",
+			LocalMD5Checksum:  "old-remote-md5",
 			LocalModTime:      now,
 		},
 	}
 
 	action := DetermineSyncAction(
 		"a.txt",
-		&types.LocalFile{Path: "a.txt", MD5Checksum: "local-md5", ModTime: now},
+		&types.LocalFile{Path: "a.txt", MD5Checksum: "old-remote-md5", ModTime: now},
 		&types.DriveFile{Path: "a.txt", MD5Checksum: "new-remote-md5", ModifiedTime: now.Add(time.Second)},
 		metadata,
 	)

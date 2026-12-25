@@ -19,6 +19,8 @@ import (
 	"google.golang.org/api/drive/v3"
 )
 
+const tokenFileMode os.FileMode = 0600
+
 func getTokenPath() string {
 	return filepath.Join(config.GetConfigDir(), "token.json")
 }
@@ -41,6 +43,10 @@ func Authorize(ctx context.Context) (*http.Client, error) {
 	if err != nil {
 		logger.Error("Authentication failed: Could not load token.", "path", tokenPath, "error", err)
 		return nil, fmt.Errorf("authentication not configured: %w", err)
+	}
+
+	if err := os.Chmod(tokenPath, tokenFileMode); err != nil {
+		logger.Warn("Failed to make the token file private", "path", tokenPath, "error", err)
 	}
 
 	// The token file is created by this application from a locally configured OAuth client.
@@ -104,7 +110,8 @@ func getClient(ctx context.Context, config *oauth2.Config) *http.Client {
 	port := listener.Addr().(*net.TCPAddr).Port
 	config.RedirectURL = fmt.Sprintf("http://localhost:%d", port)
 
-	codeChan := make(chan string)
+	codeChan := make(chan string, 1)
+	deniedChan := make(chan string, 1)
 	mux := http.NewServeMux()
 	server := &http.Server{Handler: mux}
 
@@ -115,7 +122,19 @@ func getClient(ctx context.Context, config *oauth2.Config) *http.Client {
 			if _, err := w.Write([]byte("<h1>Authentication Successful!</h1><p>You can close this window and return to the terminal.</p>")); err != nil {
 				logger.Warn("Failed to write auth response", "error", err)
 			}
-			codeChan <- code
+			select {
+			case codeChan <- code:
+			default:
+			}
+		} else if reason := r.URL.Query().Get("error"); reason != "" {
+			w.Header().Set("Content-Type", "text/html")
+			if _, err := w.Write([]byte("<h1>Authentication Failed</h1><p>Access was not granted. Return to the terminal.</p>")); err != nil {
+				logger.Warn("Failed to write auth response", "error", err)
+			}
+			select {
+			case deniedChan <- reason:
+			default:
+			}
 		} else {
 			w.Header().Set("Content-Type", "text/html")
 			if _, err := w.Write([]byte("<h1>Authentication Failed</h1><p>No code received.</p>")); err != nil {
@@ -139,11 +158,21 @@ func getClient(ctx context.Context, config *oauth2.Config) *http.Client {
 		logger.Warn("Failed to open browser", "error", err)
 	}
 
-	authCode := <-codeChan
+	var authCode string
+	select {
+	case authCode = <-codeChan:
+	case reason := <-deniedChan:
+		logger.Error("Google did not grant access", "reason", reason)
+		return nil
+	}
 
 	tok, err := config.Exchange(ctx, authCode)
 	if err != nil {
 		logger.Error("Unable to exchange authorization code", "error", err)
+		return nil
+	}
+	if tok.RefreshToken == "" {
+		logger.Error("Google returned no refresh token. Remove the app at https://myaccount.google.com/permissions and run --setup again.")
 		return nil
 	}
 	payload := AuthorizedUser{
@@ -154,22 +183,23 @@ func getClient(ctx context.Context, config *oauth2.Config) *http.Client {
 	}
 
 	tokenPath := getTokenPath()
-	f, err := os.Create(tokenPath)
-	if err != nil {
+	if err := saveToken(tokenPath, payload); err != nil {
 		logger.Error("Unable to cache oauth token", "error", err)
-		return nil
-	}
-	if err := json.NewEncoder(f).Encode(payload); err != nil {
-		_ = f.Close()
-		logger.Error("Unable to cache oauth token", "error", err)
-		return nil
-	}
-	if err := f.Close(); err != nil {
-		logger.Error("Unable to finalize oauth token", "error", err)
 		return nil
 	}
 
 	return config.Client(ctx, tok)
+}
+
+func saveToken(tokenPath string, payload AuthorizedUser) error {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(tokenPath, encoded, tokenFileMode); err != nil {
+		return err
+	}
+	return os.Chmod(tokenPath, tokenFileMode)
 }
 
 func openBrowser(url string) error {
@@ -178,8 +208,8 @@ func openBrowser(url string) error {
 
 	switch runtime.GOOS {
 	case "windows":
-		cmd = "cmd"
-		args = []string{"/c", "start"}
+		cmd = "rundll32"
+		args = []string{"url.dll,FileProtocolHandler"}
 	case "darwin":
 		cmd = "open"
 	default: // "linux", "freebsd", "openbsd", "netbsd"

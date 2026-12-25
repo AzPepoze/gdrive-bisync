@@ -194,36 +194,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	dbStore, err := store.Open(dbPath)
+	dbStore, err := openStore(dbPath, *dryRunFlag)
 	if err != nil {
 		logger.Error("Failed to open database", "error", err)
 		desktopNotifier.Critical("database-open", "Google Drive sync database failed", err.Error())
 		os.Exit(1)
 	}
-	defer func() { _ = dbStore.Close() }()
-
-	remoteFiles, err := dbStore.LoadRemoteFiles()
-	if err != nil {
-		logger.Warn("Failed to load remote files from database, starting fresh", "error", err)
-		remoteFiles = make(types.DriveFileMap)
-	} else {
-		logger.Info("Loaded remote files from database.", "files", len(remoteFiles))
+	if dbStore != nil {
+		defer func() { _ = dbStore.Close() }()
 	}
-
-	metadata, err := dbStore.LoadMetadata()
-	if err != nil {
-		logger.Warn("Failed to load metadata from database, starting fresh", "error", err)
-		metadata = make(map[string]*types.FileMetadata)
-	} else {
-		logger.Info("Loaded metadata from database.", "entries", len(metadata))
-	}
-
-	pageToken, err := dbStore.LoadPageToken()
-	if err != nil {
-		logger.Warn("Failed to load page token", "error", err)
-	}
-
-	sharedState := core.NewSharedState(remoteFiles, metadata, pageToken)
+	sharedState := loadSharedState(dbStore, cfg)
 	runtimeStatus := appstate.Status{PID: os.Getpid(), State: "starting", StartedAt: time.Now(), WatcherHealthy: true, Notifications: cfg.DesktopNotifications}
 	var statusMu sync.Mutex
 	writeStatus := func(update func(*appstate.Status)) {
@@ -333,7 +313,7 @@ func main() {
 		return
 	}
 
-	go core.WatchLocalFiles(resolvedLocalPath, driveService, sharedState, cfg, dbStore, runtimePaths.PauseFile, func(err error) {
+	go core.WatchLocalFiles(resolvedLocalPath, driveService, sharedState, cfg, dbStore, func() bool { return appstate.IsPaused(runtimePaths.PauseFile) }, func(err error) {
 		writeStatus(func(status *appstate.Status) { status.WatcherHealthy = false })
 		desktopNotifier.Critical("watcher", "Google Drive live sync failed", err.Error())
 	})
@@ -345,10 +325,7 @@ func main() {
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
 
 	nextSyncTime := time.Now().Add(time.Duration(cfg.PeriodicSyncIntervalMs) * time.Millisecond)
-	writeStatus(func(status *appstate.Status) {
-		status.State = "idle"
-		status.NextSync = nextSyncTime
-	})
+	writeStatus(func(status *appstate.Status) { status.NextSync = nextSyncTime })
 	logger.Info("Application started. Press Ctrl+C to stop.")
 	logger.Info("Next periodic sync scheduled", "time", nextSyncTime.Format("2006-01-02 15:04:05"))
 
@@ -380,6 +357,46 @@ func main() {
 	<-sigs
 	writeStatus(func(status *appstate.Status) { status.State = "stopped" })
 	logger.Info("Shutting down...")
+}
+
+// openStore returns no store when a dry run finds no database, so the dry run never creates one.
+func openStore(path string, dryRun bool) (*store.Store, error) {
+	if !dryRun {
+		return store.Open(path)
+	}
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil, nil
+	}
+	return store.OpenReadOnly(path)
+}
+
+func loadSharedState(dbStore *store.Store, cfg *config.Config) *core.SharedState {
+	if dbStore == nil {
+		return core.NewSharedState(make(types.DriveFileMap), make(map[string]*types.FileMetadata), "")
+	}
+	remoteFiles, err := dbStore.LoadRemoteFiles()
+	if err != nil {
+		logger.Warn("Failed to load remote files from database, starting fresh", "error", err)
+		remoteFiles = make(types.DriveFileMap)
+	} else {
+		logger.Info("Loaded remote files from database.", "files", len(remoteFiles))
+	}
+	metadata, err := dbStore.LoadMetadata()
+	if err != nil {
+		logger.Warn("Failed to load metadata from database, starting fresh", "error", err)
+		metadata = make(map[string]*types.FileMetadata)
+	} else {
+		logger.Info("Loaded metadata from database.", "entries", len(metadata))
+	}
+	pageToken, err := dbStore.LoadPageToken()
+	if err != nil {
+		logger.Warn("Failed to load page token", "error", err)
+	}
+	savedScope, err := dbStore.LoadScope()
+	if err != nil {
+		logger.Warn("Failed to load the saved sync scope", "error", err)
+	}
+	return core.NewStateForScope(savedScope, core.ScopeFor(cfg), remoteFiles, metadata, pageToken)
 }
 
 func stdoutIsTerminal() bool {

@@ -145,9 +145,9 @@ func TestFetchChanges_UsesSharedDriveFlagsAndTracksNewStartPageToken(t *testing.
 }
 
 func TestFetchChanges_TimesOutStalledRequestAndRetries(t *testing.T) {
-	previousTimeout := changesRequestTimeout
-	changesRequestTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { changesRequestTimeout = previousTimeout })
+	previousTimeout := requestTimeout
+	requestTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { requestTimeout = previousTimeout })
 
 	var attempts int
 	service := newTestDriveService(t, func(request *http.Request) (*http.Response, error) {

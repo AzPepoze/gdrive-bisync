@@ -13,6 +13,7 @@ import (
 )
 
 type DriveClient interface {
+	GetFile(ctx context.Context, fileID string) (*types.DriveFile, error)
 	GetStartPageToken(ctx context.Context) (string, error)
 	ListFilesRecursive(ctx context.Context, request ListFilesRequest) (types.DriveFileMap, error)
 	FetchChanges(ctx context.Context, request FetchChangesRequest) (*FetchChangesResult, error)
@@ -44,6 +45,7 @@ type FetchChangesResult struct {
 type DownloadFileRequest struct {
 	FileID          string
 	DestinationPath string
+	BeforeReplace   func() error
 }
 
 type UploadFileRequest struct {
@@ -61,7 +63,8 @@ type CreateFolderRequest struct {
 }
 
 type DriveService struct {
-	srv *drive.Service
+	srv     *drive.Service
+	fileIDs fileIDPool
 }
 
 var _ DriveClient = (*DriveService)(nil)

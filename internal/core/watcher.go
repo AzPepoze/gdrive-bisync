@@ -2,16 +2,17 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 
 	"gdrive-bisync/internal/api"
-	"gdrive-bisync/internal/appstate"
 	"gdrive-bisync/internal/config"
 	"gdrive-bisync/internal/services/logger"
 	"gdrive-bisync/internal/store"
@@ -24,7 +25,7 @@ func WatchLocalFiles(
 	sharedState *SharedState,
 	cfg *config.Config,
 	dbStore *store.Store,
-	pauseFile string,
+	isStopped func() bool,
 	onError func(error),
 ) {
 	watcher, err := fsnotify.NewWatcher()
@@ -35,26 +36,7 @@ func WatchLocalFiles(
 	}
 	defer func() { _ = watcher.Close() }()
 
-	err = filepath.Walk(localPath, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		relPath, _ := filepath.Rel(localPath, path)
-		for _, re := range cfg.IgnoreRegexps {
-			if re.MatchString(relPath) {
-				if info.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-		}
-
-		if info.IsDir() {
-			return watcher.Add(path)
-		}
-		return nil
-	})
+	err = watchFolders(watcher, localPath, localPath, cfg.IgnoreRegexps)
 	if err != nil {
 		logger.Error("Failed to add watch paths", "error", err)
 		reportWatcherError(onError, err)
@@ -72,7 +54,7 @@ func WatchLocalFiles(
 			if !ok {
 				return
 			}
-			if pauseFile != "" && appstate.IsPaused(pauseFile) {
+			if isStopped != nil && isStopped() {
 				continue
 			}
 
@@ -99,7 +81,7 @@ func WatchLocalFiles(
 			if event.Op&fsnotify.Create == fsnotify.Create {
 				info, err := os.Stat(event.Name)
 				if err == nil && info.IsDir() {
-					if err := watcher.Add(event.Name); err != nil {
+					if err := watchFolders(watcher, localPath, event.Name, cfg.IgnoreRegexps); err != nil {
 						logger.Warn("Failed to watch new directory", "path", event.Name, "error", err)
 					}
 					logger.Debug("Added watch for new directory", "path", event.Name)
@@ -120,6 +102,9 @@ func WatchLocalFiles(
 				delete(debounceTimers, relPathCopy)
 				delete(debounceOps, relPathCopy)
 				debounceMu.Unlock()
+				if isStopped != nil && isStopped() {
+					return
+				}
 				if sharedState != nil {
 					sharedState.RunMutation(func() {
 						handleWatchEvent(mergedEvent, localPath, relPathCopy, driveService, sharedState, cfg, dbStore, onError)
@@ -138,6 +123,40 @@ func WatchLocalFiles(
 			reportWatcherError(onError, err)
 		}
 	}
+}
+
+func watchFolders(watcher *fsnotify.Watcher, localRoot, start string, ignoreRegexps []*regexp.Regexp) error {
+	return filepath.Walk(start, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			if path != localRoot && errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if !info.IsDir() {
+			return nil
+		}
+		relativePath, err := filepath.Rel(localRoot, path)
+		if err != nil {
+			return err
+		}
+		if shouldIgnorePath(relativePath, ignoreRegexps) {
+			return filepath.SkipDir
+		}
+		return watcher.Add(path)
+	})
+}
+
+// remoteChangedSince asks Drive for the current content, because the last sync may be a minute old.
+func remoteChangedSince(driveService api.DriveClient, remoteFile *types.DriveFile, lastSynced *types.FileMetadata) (bool, error) {
+	current, err := driveService.GetFile(context.Background(), remoteFile.ID)
+	if errors.Is(err, api.ErrFileGone) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !hasBaseline(lastSynced) || current.MD5Checksum != lastSynced.RemoteMD5Checksum, nil
 }
 
 func handleWatchEvent(
@@ -163,18 +182,42 @@ func handleWatchEvent(
 			logger.Info("Deferring directory reconciliation to sync cycle", "path", relativePath, "op", event.Op.String())
 			return
 		}
+		if !info.Mode().IsRegular() {
+			return
+		}
 		if info.Size() == 0 {
 			logger.Warn("Skipping 0-byte file", "path", relativePath)
 			return
 		}
 
 		var remoteFile *types.DriveFile
-		sharedState.ReadRemoteFiles(func(remoteFiles types.DriveFileMap, _ map[string]*types.FileMetadata) {
+		var lastSynced *types.FileMetadata
+		held := false
+		sharedState.ReadRemoteFiles(func(remoteFiles types.DriveFileMap, metadata map[string]*types.FileMetadata) {
 			remoteFile = remoteFiles[relativePath]
+			lastSynced = metadata[relativePath]
+			held = isHeld(relativePath, nil, remoteFiles)
 		})
+		if held {
+			logger.Info("Skipping a path that can't be synced", "path", relativePath)
+			return
+		}
 		if remoteFile != nil && remoteFile.IsDirectory {
 			logger.Info("Deferring file/directory replacement to sync cycle", "path", relativePath)
 			return
+		}
+
+		if remoteFile != nil {
+			changed, err := remoteChangedSince(driveService, remoteFile, lastSynced)
+			if err != nil {
+				logger.Error("Failed to check the Drive file before uploading", "path", relativePath, "error", err)
+				reportWatcherError(onError, fmt.Errorf("check %s: %w", relativePath, err))
+				return
+			}
+			if changed {
+				logger.Info("Drive has a newer version, leaving it to the sync cycle", "path", relativePath)
+				return
+			}
 		}
 
 		logger.Info("Uploading", "path", relativePath)
@@ -194,7 +237,7 @@ func handleWatchEvent(
 			request.FileID = remoteFile.ID
 		}
 
-		uploadedFile, err := driveService.UploadOrUpdateFile(context.Background(), request)
+		uploadedFile, uploadedFrom, err := uploadLocalFile(context.Background(), driveService, request)
 		if err != nil {
 			logger.Error("Upload failed", "path", relativePath, "error", err)
 			reportWatcherError(onError, fmt.Errorf("upload %s: %w", relativePath, err))
@@ -202,8 +245,9 @@ func handleWatchEvent(
 		}
 
 		sharedState.WriteRemoteFiles(func(remoteFiles types.DriveFileMap, metadata map[string]*types.FileMetadata) string {
+			uploadedFile.HasDuplicate = remoteFile != nil && remoteFile.HasDuplicate
 			remoteFiles[relativePath] = uploadedFile
-			upsertRemoteMetadata(metadata, relativePath, uploadedFile.MD5Checksum)
+			recordUploadedFile(metadata, relativePath, uploadedFrom, uploadedFile.MD5Checksum)
 			return ""
 		})
 

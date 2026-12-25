@@ -36,39 +36,40 @@ func (s *DriveService) ListFilesRecursive(ctx context.Context, request ListFiles
 		}
 		defer func() { <-sem }()
 
-		childFolders := make([]*types.DriveFile, 0)
+		var childFolders []*types.DriveFile
 		err := s.retry(groupCtx, fmt.Sprintf("list folder %s", currentPath), normalizeRetryConfig(request.MaxRetries), func() error {
+			childFolders = nil
+			requestCtx, guard, stop := newStallGuard(groupCtx, requestTimeout)
+			defer stop()
 			call := applySharedDriveOptionsToFilesList(s.srv.Files.List()).
 				Q(fmt.Sprintf("'%s' in parents and trashed = false", folderID)).
 				Fields(driveFileFieldsSelector()).
 				PageSize(1000).
-				Context(groupCtx)
+				Context(requestCtx)
 
-			return call.Pages(groupCtx, func(response *drive.FileList) error {
-				pageChildren := make([]*types.DriveFile, 0)
-
+			return call.Pages(requestCtx, func(response *drive.FileList) error {
+				guard.touch()
 				for _, file := range response.Files {
+					if !IsUsableName(file.Name) {
+						logger.Warn("Skipping Drive item with an unusable name", "fileId", file.Id)
+						continue
+					}
 					filePath := filepath.Join(currentPath, file.Name)
 					if shouldIgnorePath(filePath, request.IgnoreRegexps) {
 						logger.Debug("Ignoring Drive file/folder", "path", filePath)
 						continue
 					}
 
-					entry := buildDriveFile(filePath, file)
+					entry := BuildDriveFile(filePath, file)
 
 					mu.Lock()
-					existing, exists := fileMap[filePath]
-					if !exists || entry.IsDirectory || entry.ModifiedTime.After(existing.ModifiedTime) {
-						fileMap[filePath] = entry
-					}
+					fileMap.Merge(filePath, entry)
 					mu.Unlock()
 
-					if entry.IsDirectory {
-						pageChildren = append(pageChildren, entry)
+					if entry.IsDirectory && !entry.Unsyncable {
+						childFolders = append(childFolders, entry)
 					}
 				}
-
-				childFolders = append(childFolders, pageChildren...)
 				return nil
 			})
 		})

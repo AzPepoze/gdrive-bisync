@@ -9,15 +9,46 @@ type DriveFile struct {
 	ModifiedTime time.Time
 	MD5Checksum  string
 	IsDirectory  bool
+	Unsyncable   bool
+	HasDuplicate bool
 }
 
 type DriveFileMap map[string]*DriveFile
+
+// Merge keeps one entry per path, because Drive allows several items with the same name.
+func (files DriveFileMap) Merge(path string, entry *DriveFile) {
+	existing := files[path]
+	if existing == nil || existing.ID == entry.ID {
+		files[path] = entry
+		return
+	}
+	winner := existing
+	if entry.isPreferredOver(existing) {
+		winner = entry
+	}
+	winner.HasDuplicate = true
+	files[path] = winner
+}
+
+func (file *DriveFile) isPreferredOver(other *DriveFile) bool {
+	if file.Unsyncable != other.Unsyncable {
+		return other.Unsyncable
+	}
+	if file.IsDirectory != other.IsDirectory {
+		return file.IsDirectory
+	}
+	if !file.IsDirectory && !file.ModifiedTime.Equal(other.ModifiedTime) {
+		return file.ModifiedTime.After(other.ModifiedTime)
+	}
+	return file.ID < other.ID
+}
 
 type LocalFile struct {
 	Path        string
 	ModTime     time.Time
 	MD5Checksum string
 	IsDirectory bool
+	Unsyncable  bool
 }
 
 type LocalFileMap map[string]*LocalFile

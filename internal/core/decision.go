@@ -8,6 +8,16 @@ import (
 
 const emptyFileMD5 = "d41d8cd98f00b204e9800998ecf8427e"
 
+// emptiedFileSettleTime is how long a file that just became empty is left alone.
+// Some editors write files through a temporary 0-byte state.
+const emptiedFileSettleTime = time.Minute
+
+// hasBaseline reports whether this path was ever equal on both sides.
+// RemoteMD5Checksum is that shared content. The local fields are only a hash cache.
+func hasBaseline(lastSyncedInfo *types.FileMetadata) bool {
+	return lastSyncedInfo != nil && lastSyncedInfo.RemoteMD5Checksum != ""
+}
+
 func hasLocalProof(lastSyncedInfo *types.FileMetadata) bool {
 	return lastSyncedInfo.LocalMD5Checksum != "" || !lastSyncedInfo.LocalModTime.IsZero()
 }
@@ -17,8 +27,8 @@ func localChangedSinceSync(localFile *types.LocalFile, lastSyncedInfo *types.Fil
 		return false
 	}
 
-	if localFile.MD5Checksum != "" && lastSyncedInfo.LocalMD5Checksum != "" {
-		return localFile.MD5Checksum != lastSyncedInfo.LocalMD5Checksum
+	if localFile.MD5Checksum != "" && lastSyncedInfo.RemoteMD5Checksum != "" {
+		return localFile.MD5Checksum != lastSyncedInfo.RemoteMD5Checksum
 	}
 
 	if !lastSyncedInfo.LocalModTime.IsZero() {
@@ -56,23 +66,28 @@ func likelyTransientEmptyLocalFile(localFile *types.LocalFile, lastSyncedInfo *t
 	return localFile.ModTime.After(lastSyncedInfo.LocalModTime)
 }
 
+func recentlyEmptied(localFile *types.LocalFile, lastSyncedInfo *types.FileMetadata) bool {
+	return localFile.MD5Checksum == emptyFileMD5 &&
+		lastSyncedInfo.RemoteMD5Checksum != emptyFileMD5 &&
+		time.Since(localFile.ModTime) < emptiedFileSettleTime
+}
+
 func DetermineSyncAction(
 	filePath string,
 	localFile *types.LocalFile,
 	remoteFile *types.DriveFile,
 	metadata map[string]*types.FileMetadata,
 ) types.SyncAction {
-	lastSyncedInfo, hasSynced := metadata[filePath]
+	lastSyncedInfo := metadata[filePath]
+	hasSynced := hasBaseline(lastSyncedInfo)
+
+	if hasSynced && localFile != nil && recentlyEmptied(localFile, lastSyncedInfo) {
+		return types.ActionSkipNoChange
+	}
 
 	// --- Deletion Logic ---
 	if hasSynced {
 		if localFile != nil && remoteFile == nil {
-			if lastSyncedInfo.RemoteMD5Checksum == "" {
-				// Local metadata alone is not proof that this file previously existed
-				// remotely. This can happen when an upload is interrupted before the
-				// remote result is persisted. Preserve the local file and retry upload.
-				return types.ActionUploadNew
-			}
 			if localChangedSinceSync(localFile, lastSyncedInfo) {
 				// Local changed while remote disappeared. Protect local changes.
 				return types.ActionUploadNew
@@ -114,13 +129,8 @@ func DetermineSyncAction(
 			return types.ActionSkipIdentical
 		}
 
-		lastSyncedRemoteMD5 := ""
 		if hasSynced {
-			lastSyncedRemoteMD5 = lastSyncedInfo.RemoteMD5Checksum
-		}
-
-		if hasSynced {
-			remoteChanged := lastSyncedRemoteMD5 != "" && remoteFile.MD5Checksum != "" && lastSyncedRemoteMD5 != remoteFile.MD5Checksum
+			remoteChanged := remoteChangedSinceSync(remoteFile, lastSyncedInfo)
 			localChanged := localChangedSinceSync(localFile, lastSyncedInfo)
 
 			if !remoteChanged {

@@ -29,6 +29,7 @@ type fakeDriveService struct {
 	uploadCalls []fakeUploadCall
 	trashCalls  []string
 	uploadErr   error
+	currentFile *types.DriveFile
 	trashErr    error
 }
 
@@ -57,6 +58,13 @@ func (f *fakeDriveService) ListFilesRecursive(_ context.Context, _ api.ListFiles
 
 func (f *fakeDriveService) FetchChanges(_ context.Context, _ api.FetchChangesRequest) (*api.FetchChangesResult, error) {
 	return &api.FetchChangesResult{Changes: f.changes, NewPageToken: f.newPageToken}, nil
+}
+
+func (f *fakeDriveService) GetFile(_ context.Context, fileID string) (*types.DriveFile, error) {
+	if f.currentFile != nil {
+		return f.currentFile, nil
+	}
+	return &types.DriveFile{ID: fileID}, nil
 }
 
 func (f *fakeDriveService) DownloadFile(_ context.Context, request api.DownloadFileRequest) error {

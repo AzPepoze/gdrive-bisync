@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,9 +15,14 @@ import (
 	"gdrive-bisync/internal/api"
 	"gdrive-bisync/internal/config"
 	"gdrive-bisync/internal/services/logger"
+	"gdrive-bisync/internal/services/scanner"
 	"gdrive-bisync/internal/types"
 	"gdrive-bisync/internal/utils"
 )
+
+const transferAttempts = 3
+
+var transferRetryDelay = 10 * time.Second
 
 type Executor struct {
 	driveService   api.DriveClient
@@ -68,7 +74,21 @@ func (executor *Executor) ExecuteTasks(tasks []types.SyncTask) error {
 		return nil
 	}
 
-	group, ctx := errgroup.WithContext(context.Background())
+	ctx, abort := context.WithCancel(context.Background())
+	defer abort()
+	var group errgroup.Group
+	failures := &taskFailures{}
+	finish := func(task types.SyncTask, err error) {
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			failures.countSkipped()
+			return
+		}
+		failures.add(err)
+		executor.reportTaskComplete(task, err)
+		if api.IsConnectionError(err) {
+			abort()
+		}
+	}
 	downloadSlots := make(chan struct{}, executor.cfg.MaxConcurrentDownloads)
 	uploadSlots := make(chan struct{}, executor.cfg.MaxConcurrentUploads)
 	deletionTasks := make([]struct {
@@ -84,23 +104,23 @@ func (executor *Executor) ExecuteTasks(tasks []types.SyncTask) error {
 		case types.ActionDownloadNew, types.ActionDownloadUpdate:
 			group.Go(func() error {
 				if err := acquireTransferSlot(ctx, downloadSlots); err != nil {
-					return err
+					finish(taskCopy, err)
+					return nil
 				}
 				defer func() { <-downloadSlots }()
-				err := executor.downloadWithRetry(ctx, taskCopy, taskIndex, len(tasks))
-				executor.reportTaskComplete(taskCopy, err)
-				return err
+				finish(taskCopy, executor.downloadWithRetry(ctx, taskCopy, taskIndex, len(tasks)))
+				return nil
 			})
 
 		case types.ActionUploadNew, types.ActionUploadUpdate, types.ActionUploadConflict:
 			group.Go(func() error {
 				if err := acquireTransferSlot(ctx, uploadSlots); err != nil {
-					return err
+					finish(taskCopy, err)
+					return nil
 				}
 				defer func() { <-uploadSlots }()
-				err := executor.uploadWithRetry(ctx, taskCopy, taskIndex, len(tasks))
-				executor.reportTaskComplete(taskCopy, err)
-				return err
+				finish(taskCopy, executor.uploadWithRetry(ctx, taskCopy, taskIndex, len(tasks)))
+				return nil
 			})
 
 		case types.ActionDeleteLocal:
@@ -117,31 +137,67 @@ func (executor *Executor) ExecuteTasks(tasks []types.SyncTask) error {
 
 		case types.ActionCreateLocalFolder:
 			group.Go(func() error {
-				err := executor.createLocalFolder(taskCopy, taskIndex, len(tasks))
-				executor.reportTaskComplete(taskCopy, err)
-				return err
+				finish(taskCopy, executor.createLocalFolder(taskCopy, taskIndex, len(tasks)))
+				return nil
 			})
 		}
 	}
 
-	if err := group.Wait(); err != nil {
+	_ = group.Wait()
+	if err := failures.summary(len(tasks)); err != nil {
+		if len(deletionTasks) > 0 {
+			logger.Warn("Some transfers failed, deletions wait for the next sync", "deletions", len(deletionTasks))
+		}
 		return err
 	}
 	for _, deletion := range deletionTasks {
-		if deletion.task.Action == types.ActionDeleteLocal {
-			if err := executor.handleDeleteLocal(deletion.task, deletion.index, len(tasks)); err != nil {
-				executor.reportTaskComplete(deletion.task, err)
-				return err
-			}
-		} else {
-			if err := executor.handleDeleteRemote(deletion.task, deletion.index, len(tasks)); err != nil {
-				executor.reportTaskComplete(deletion.task, err)
-				return err
-			}
+		finish(deletion.task, executor.deleteItem(deletion.task, deletion.index, len(tasks)))
+		if ctx.Err() != nil {
+			break
 		}
-		executor.reportTaskComplete(deletion.task, nil)
 	}
-	return nil
+	return failures.summary(len(tasks))
+}
+
+func (executor *Executor) deleteItem(task types.SyncTask, index, total int) error {
+	if task.Action == types.ActionDeleteLocal {
+		return executor.handleDeleteLocal(task, index, total)
+	}
+	return executor.handleDeleteRemote(task, index, total)
+}
+
+type taskFailures struct {
+	mu      sync.Mutex
+	first   error
+	failed  int
+	skipped int
+}
+
+func (failures *taskFailures) add(err error) {
+	if err == nil {
+		return
+	}
+	failures.mu.Lock()
+	defer failures.mu.Unlock()
+	failures.failed++
+	if failures.first == nil {
+		failures.first = err
+	}
+}
+
+func (failures *taskFailures) countSkipped() {
+	failures.mu.Lock()
+	defer failures.mu.Unlock()
+	failures.skipped++
+}
+
+func (failures *taskFailures) summary(total int) error {
+	failures.mu.Lock()
+	defer failures.mu.Unlock()
+	if failures.first == nil {
+		return nil
+	}
+	return fmt.Errorf("%d of %d tasks failed, %d skipped, first error: %w", failures.failed, total, failures.skipped, failures.first)
 }
 
 func (executor *Executor) reportTaskComplete(task types.SyncTask, err error) {
@@ -200,7 +256,7 @@ func (executor *Executor) downloadWithRetry(ctx context.Context, task types.Sync
 	}
 
 	var lastErr error
-	for attempt := 1; attempt <= 10; attempt++ {
+	for attempt := 1; attempt <= transferAttempts; attempt++ {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -211,6 +267,9 @@ func (executor *Executor) downloadWithRetry(ctx context.Context, task types.Sync
 		err := executor.driveService.DownloadFile(ctx, api.DownloadFileRequest{
 			FileID:          remoteFile.ID,
 			DestinationPath: localFilePath,
+			BeforeReplace: func() error {
+				return executor.preserveLocalEdit(task.FilePath, localFilePath, remoteFile.MD5Checksum)
+			},
 		})
 		if err == nil {
 			executor.metaMu.Lock()
@@ -221,13 +280,38 @@ func (executor *Executor) downloadWithRetry(ctx context.Context, task types.Sync
 
 		lastErr = err
 		logger.Error("Failed to download file", "path", task.FilePath, "error", err, "attempt", attempt)
-		if attempt < 10 {
-			if err := waitForRetry(ctx, 10*time.Second); err != nil {
+		if api.IsPermanentError(err) {
+			return fmt.Errorf("failed to download %s: %w", task.FilePath, err)
+		}
+		if attempt < transferAttempts {
+			if err := waitForRetry(ctx, transferRetryDelay); err != nil {
 				return err
 			}
 		}
 	}
-	return fmt.Errorf("failed to download %s after 10 attempts: %w", task.FilePath, lastErr)
+	return fmt.Errorf("failed to download %s after %d attempts: %w", task.FilePath, transferAttempts, lastErr)
+}
+
+// preserveLocalEdit moves a local file to trash when a download would replace content that was never synced.
+func (executor *Executor) preserveLocalEdit(path, localFilePath, downloadedMD5 string) error {
+	currentMD5, err := scanner.GetFileMD5(localFilePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check local file before replacing it: %w", err)
+	}
+
+	executor.metaMu.Lock()
+	lastSynced := executor.metadata[path]
+	isSyncedContent := hasBaseline(lastSynced) && lastSynced.RemoteMD5Checksum == currentMD5
+	executor.metaMu.Unlock()
+	if isSyncedContent || currentMD5 == downloadedMD5 {
+		return nil
+	}
+
+	logger.Warn("Local file has changes that were never uploaded, keeping a copy in trash", "path", path)
+	return utils.MoveToTrash(executor.localPath, localFilePath)
 }
 
 func (executor *Executor) uploadWithRetry(ctx context.Context, task types.SyncTask, index, total int) error {
@@ -255,7 +339,7 @@ func (executor *Executor) uploadWithRetry(ctx context.Context, task types.SyncTa
 	}
 
 	var lastErr error
-	for attempt := 1; attempt <= 10; attempt++ {
+	for attempt := 1; attempt <= transferAttempts; attempt++ {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -263,24 +347,32 @@ func (executor *Executor) uploadWithRetry(ctx context.Context, task types.SyncTa
 		}
 
 		logger.Info("Uploading file to Google Drive", "path", task.FilePath, "attempt", attempt)
-		uploadedFile, err := executor.driveService.UploadOrUpdateFile(ctx, request)
+		uploadedFile, uploadedFrom, err := uploadLocalFile(ctx, executor.driveService, request)
 		if err == nil {
 			executor.metaMu.Lock()
+			uploadedFile.HasDuplicate = remoteFile != nil && remoteFile.HasDuplicate
 			executor.remoteFiles[task.FilePath] = uploadedFile
-			upsertRemoteMetadata(executor.metadata, task.FilePath, uploadedFile.MD5Checksum)
+			recordUploadedFile(executor.metadata, task.FilePath, uploadedFrom, uploadedFile.MD5Checksum)
 			executor.metaMu.Unlock()
 			return nil
 		}
 
 		lastErr = err
+		if errors.Is(err, os.ErrNotExist) {
+			logger.Info("File disappeared before its upload, the next sync handles it", "path", task.FilePath)
+			return nil
+		}
 		logger.Error("Failed to upload file", "path", task.FilePath, "error", err, "attempt", attempt)
-		if attempt < 10 {
-			if err := waitForRetry(ctx, 10*time.Second); err != nil {
+		if api.IsPermanentError(err) {
+			return fmt.Errorf("failed to upload %s: %w", task.FilePath, err)
+		}
+		if attempt < transferAttempts {
+			if err := waitForRetry(ctx, transferRetryDelay); err != nil {
 				return err
 			}
 		}
 	}
-	return fmt.Errorf("failed to upload %s after 10 attempts: %w", task.FilePath, lastErr)
+	return fmt.Errorf("failed to upload %s after %d attempts: %w", task.FilePath, transferAttempts, lastErr)
 }
 
 func (executor *Executor) handleDeleteLocal(task types.SyncTask, index, total int) error {
@@ -297,7 +389,7 @@ func (executor *Executor) handleDeleteLocal(task types.SyncTask, index, total in
 	}
 
 	executor.metaMu.Lock()
-	delete(executor.metadata, task.FilePath)
+	removeMetadata(executor.metadata, task.FilePath)
 	executor.metaMu.Unlock()
 	return nil
 }
@@ -331,6 +423,17 @@ func (executor *Executor) handleDeleteRemote(task types.SyncTask, index, total i
 		return fmt.Errorf("cannot trash remote file %s: remote ID missing", task.FilePath)
 	}
 	return nil
+}
+
+// uploadLocalFile also returns the file info from before the upload. If the file changes
+// during the upload, that info no longer matches and the next scan hashes it again.
+func uploadLocalFile(ctx context.Context, driveService api.DriveClient, request api.UploadFileRequest) (*types.DriveFile, os.FileInfo, error) {
+	info, err := os.Stat(request.LocalPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	uploadedFile, err := driveService.UploadOrUpdateFile(ctx, request)
+	return uploadedFile, info, err
 }
 
 func waitForRetry(ctx context.Context, delay time.Duration) error {
