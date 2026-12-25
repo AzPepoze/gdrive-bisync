@@ -1,5 +1,5 @@
 pkgname=gdrive-bisync
-pkgver=0.1.7
+pkgver=0.1.8
 pkgrel=1
 pkgdesc='Two-way sync between a local folder and Google Drive, with a terminal UI'
 arch=('x86_64' 'aarch64')
@@ -10,7 +10,7 @@ makedepends=('go')
 conflicts=('gdrive-bisync-git')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
         'gdrive-bisync.service')
-sha256sums=('70ca0ffc79b97cbbd5b2ef605954d0aee0f2d2eeece86eba5fb646c8d313989b'
+sha256sums=('0226e689d7ee7c98d77b5b4ac5259ac854cabfea33ba0edcd4bddbd71eb446ce'
             '0eecb752f6356712fbc133e716f30e9ff02740cd8eec5b75e84e5b3bf41a2201')
 
 prepare() {
