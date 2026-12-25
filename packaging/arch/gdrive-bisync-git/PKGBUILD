@@ -14,7 +14,7 @@ conflicts=("$_name")
 source=("$_name::git+${GDRIVE_BISYNC_SOURCE:-$url.git}"
         'gdrive-bisync.service')
 sha256sums=('SKIP'
-            '82d268a8161ffec5d8f6c0073ff057c663d8b56d9cfd38d185d5649df4911149')
+            '0eecb752f6356712fbc133e716f30e9ff02740cd8eec5b75e84e5b3bf41a2201')
 
 pkgver() {
   cd "$_name"

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"gdrive-bisync/internal/services/logger"
 )
@@ -20,11 +21,19 @@ StartLimitIntervalSec=0
 Type=simple
 ExecStart=%s
 Restart=on-failure
+RestartPreventExitStatus=2
 RestartSec=10s
 
 [Install]
 WantedBy=default.target
 `
+
+var execArgumentEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, `$`, `$$`)
+
+// quoteExecPath quotes a path for systemd ExecStart so spaces and special characters survive.
+func quoteExecPath(path string) string {
+	return `"` + execArgumentEscaper.Replace(path) + `"`
+}
 
 // InstallService installs the systemd user service
 func InstallService() error {
@@ -79,7 +88,7 @@ For more information, visit:
 	servicePath := filepath.Join(systemdDir, "gdrive-bisync.service")
 
 	// Create service file
-	serviceContent := fmt.Sprintf(serviceTemplate, execPath)
+	serviceContent := fmt.Sprintf(serviceTemplate, quoteExecPath(execPath))
 	if err := os.WriteFile(servicePath, []byte(serviceContent), 0644); err != nil {
 		return fmt.Errorf("failed to write service file: %w", err)
 	}
