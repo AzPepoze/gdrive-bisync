@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"gdrive-bisync/internal/api"
 	"gdrive-bisync/internal/daemon"
@@ -422,4 +423,21 @@ func TestAutostartDefaultAndToggle(t *testing.T) {
 	if !result.Finished || result.Autostart || len(result.Added) != 1 {
 		t.Fatalf("result %+v", result)
 	}
+}
+
+func TestClientStepShowsEveryLinkInASmallWindow(t *testing.T) {
+	_, actions := newFakeSetup()
+	model := newSetupModel(context.Background(), actions)
+	model.found = []string{strings.Repeat("client_secret", 10) + ".json"}
+	model.err = noClientFile
+	view := model.View()
+	for _, page := range clientPages {
+		if !strings.Contains(view, page.url) {
+			t.Errorf("the link %s is missing or broken across lines", page.url)
+		}
+	}
+	if width, height := lipgloss.Size(view); width > setupDefaultWidth || height > setupDefaultHeight {
+		t.Fatalf("the step needs %dx%d, more than %dx%d", width, height, setupDefaultWidth, setupDefaultHeight)
+	}
+	t.Log("\n" + view)
 }

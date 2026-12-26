@@ -21,10 +21,10 @@ import (
 const (
 	downloadPollInterval = 2 * time.Second
 	checkMark            = "✓"
-	clientIntro          = "Google Drive needs a free key file that belongs to you. You make it once, in about 5 minutes. Press a number to open each page in your browser:"
+	clientIntro          = "Google Drive needs a free key file that belongs to you. You make it once, in about 5 minutes. Press a number to open its page, or use the link:"
 	clientDropText       = "Then drop the downloaded file into this window. You can drop more than one."
-	foundFormat          = "Found in Downloads: %s"
-	foundHint            = "Press enter to use them."
+	foundFormat          = "Press enter to use from Downloads: %s"
+	pageLinkIndent       = "     "
 	noClientFile         = "Drop the downloaded key file into this window first."
 	clientFooter         = "1-5 open a page · enter continue · esc back · ctrl+c quit"
 	accountsHeading      = "Choose the Google account for this drive, or connect another one."
@@ -299,11 +299,11 @@ func (m *setupModel) clientsView() (string, string) {
 	width := m.contentWidth()
 	lines := []string{wrapText(clientIntro, width)}
 	for index, page := range clientPages {
-		lines = append(lines, pageRow(index, page, m.opened[index]))
+		lines = append(lines, pageRow(index, page, m.opened[index]), pageLinkIndent+dimStyle.Render(page.url))
 	}
-	lines = append(lines, "", wrapText(clientDropText, width), "", m.input.view(width))
+	lines = append(lines, "", wrapText(clientDropText, width), m.input.view(width))
 	if len(m.found) > 0 {
-		lines = append(lines, "", truncate(fmt.Sprintf(foundFormat, fileNames(m.found)), width), foundHint)
+		lines = append(lines, truncate(fmt.Sprintf(foundFormat, fileNames(m.found)), width))
 	}
 	return strings.Join(lines, "\n"), clientFooter
 }
