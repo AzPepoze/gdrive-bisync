@@ -50,7 +50,7 @@ gdrive-bisync
 
 The screens guide you through five steps:
 
-1. **Google client:** a free key file that lets this program use Google Drive in your name. The screen has a key for each Google page you need. Drop the downloaded file into the window, or let the program find it in your Downloads folder.
+1. **Google client:** a free key file that lets this program use Google Drive in your name. The first Google page opens by itself, and **Enter** opens the next one. Each page also has a number key and a link. Drop the downloaded file into the window, or let the program find it in your Downloads folder.
 2. **Sign in:** your browser opens. Choose your Google account and allow access. Google may warn you about an unverified app. That app is the one you just made: click **Advanced**, then the **Go to** link.
 3. **Folder on this PC:** choose the folder that holds your files.
 4. **Folder on Google Drive:** choose all of My Drive, one folder, or a shared drive.

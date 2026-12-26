@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,12 +22,16 @@ import (
 const (
 	downloadPollInterval = 2 * time.Second
 	checkMark            = "✓"
-	clientIntro          = "Google Drive needs a free key file that belongs to you. You make it once, in about 5 minutes. Press a number to open its page, or use the link:"
+	nextPageMark         = ">"
+	noPage               = -1
+	clientIntro          = "Google Drive needs a free key file that belongs to you. You make it once, in about 5 minutes. Page 1 opens by itself."
+	nextPageHint         = " Press enter for the next page."
 	clientDropText       = "Then drop the downloaded file into this window. You can drop more than one."
 	foundFormat          = "Press enter to use from Downloads: %s"
 	pageLinkIndent       = "     "
 	noClientFile         = "Drop the downloaded key file into this window first."
 	clientFooter         = "1-5 open a page · enter continue · esc back · ctrl+c quit"
+	nextPageFooter       = "enter next page · 1-5 open a page · esc back · ctrl+c quit"
 	accountsHeading      = "Choose the Google account for this drive, or connect another one."
 	connectAnother       = "Connect another Google account"
 	accountsFooter       = "up/down move · enter choose · esc quit"
@@ -150,7 +155,14 @@ func accountEmails(accounts []drives.Account) []string {
 
 func (m *setupModel) enterClients() tea.Cmd {
 	m.input.clear()
-	return m.findCmd()
+	return tea.Batch(m.findCmd(), m.openFirstPage())
+}
+
+func (m *setupModel) openFirstPage() tea.Cmd {
+	if slices.Contains(m.opened, true) {
+		return nil
+	}
+	return m.openPage(0)
 }
 
 func (m *setupModel) findCmd() tea.Cmd {
@@ -178,14 +190,13 @@ func (m *setupModel) onPoll(message pollMsg) tea.Cmd {
 }
 
 func (m *setupModel) onOpened(message openedMsg) tea.Cmd {
-	if m.screen != screenClients {
+	if message.err == nil {
 		return nil
 	}
-	if message.err != nil {
+	m.opened[message.index] = false
+	if m.screen == screenClients {
 		m.err = message.err.Error()
-		return nil
 	}
-	m.opened[message.index] = true
 	return nil
 }
 
@@ -214,6 +225,7 @@ func isPageKey(key tea.KeyMsg) bool {
 }
 
 func (m *setupModel) openPage(index int) tea.Cmd {
+	m.opened[index] = true
 	open := m.actions.OpenLink
 	url := clientPages[index].url
 	return func() tea.Msg {
@@ -221,7 +233,19 @@ func (m *setupModel) openPage(index int) tea.Cmd {
 	}
 }
 
+// nextPage is the page that enter opens, or noPage when enter does something else.
+func (m *setupModel) nextPage() int {
+	if !m.input.empty() || len(m.found) > 0 {
+		return noPage
+	}
+	return slices.Index(m.opened, false)
+}
+
 func (m *setupModel) readEntered() tea.Cmd {
+	if next := m.nextPage(); next != noPage {
+		m.err = ""
+		return m.openPage(next)
+	}
 	if m.input.empty() {
 		return m.readPaths(m.found)
 	}
@@ -297,23 +321,35 @@ func (m *setupModel) onClientsRead(message clientsReadMsg) tea.Cmd {
 
 func (m *setupModel) clientsView() (string, string) {
 	width := m.contentWidth()
-	lines := []string{wrapText(clientIntro, width)}
+	next := m.nextPage()
+	intro, footer := clientIntro, clientFooter
+	if next != noPage {
+		intro += nextPageHint
+		footer = nextPageFooter
+	}
+	lines := []string{wrapText(intro, width)}
 	for index, page := range clientPages {
-		lines = append(lines, pageRow(index, page, m.opened[index]), pageLinkIndent+dimStyle.Render(page.url))
+		lines = append(lines, pageRow(index, page, m.pageMark(index, next)), pageLinkIndent+dimStyle.Render(page.url))
 	}
 	lines = append(lines, "", wrapText(clientDropText, width), m.input.view(width))
 	if len(m.found) > 0 {
 		lines = append(lines, truncate(fmt.Sprintf(foundFormat, fileNames(m.found)), width))
 	}
-	return strings.Join(lines, "\n"), clientFooter
+	return strings.Join(lines, "\n"), footer
 }
 
-func pageRow(index int, page clientPage, opened bool) string {
-	mark := "  "
-	if opened {
-		mark = checkMark + " "
+func (m *setupModel) pageMark(index, next int) string {
+	if m.opened[index] {
+		return checkMark
 	}
-	return fmt.Sprintf("%s%d  %s", mark, index+1, page.label)
+	if index == next {
+		return nextPageMark
+	}
+	return " "
+}
+
+func pageRow(index int, page clientPage, mark string) string {
+	return fmt.Sprintf("%s %d  %s", mark, index+1, page.label)
 }
 
 func fileNames(paths []string) string {

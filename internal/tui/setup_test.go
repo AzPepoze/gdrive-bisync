@@ -287,6 +287,62 @@ func TestPageDigitsOpenPagesOnlyWhenInputIsEmpty(t *testing.T) {
 	}
 }
 
+func runBatch(model *setupModel, cmd tea.Cmd) {
+	message := cmd()
+	batch, ok := message.(tea.BatchMsg)
+	if !ok {
+		model.Update(message)
+		return
+	}
+	for _, part := range batch {
+		model.Update(part())
+	}
+}
+
+func TestPagesOpenOneAtATime(t *testing.T) {
+	fake, actions := newFakeSetup()
+	model := newSetupModel(context.Background(), actions)
+	runBatch(model, model.start)
+	for index, page := range clientPages {
+		if len(fake.opened) != index+1 || fake.opened[index] != page.url {
+			t.Fatalf("opened %v, want page %d last", fake.opened, index+1)
+		}
+		if index == 0 {
+			t.Log("\n" + model.View())
+		}
+		settle(t, model, enterKey(model))
+	}
+	if len(fake.opened) != len(clientPages) || model.err != noClientFile {
+		t.Fatalf("after the last page: opened %d, error %q", len(fake.opened), model.err)
+	}
+	runBatch(model, model.enter(screenClients))
+	if len(fake.opened) != len(clientPages) {
+		t.Fatal("coming back to the step opened page 1 again")
+	}
+}
+
+func TestEnterUsesTheDownloadedFileBeforeTheNextPage(t *testing.T) {
+	fake, actions := newFakeSetup()
+	fake.found = []string{writeClientFile(t, "client.json", "id-1")}
+	model := newSetupModel(context.Background(), actions)
+	runBatch(model, model.start)
+	settle(t, model, enterKey(model))
+	assertScreen(t, model, screenSignIn)
+	if len(fake.opened) != 1 {
+		t.Fatalf("opened %v, want only page 1", fake.opened)
+	}
+}
+
+func TestPageThatFailedToOpenIsOfferedAgain(t *testing.T) {
+	_, actions := newFakeSetup()
+	actions.OpenLink = func(string) error { return errors.New("no browser") }
+	model := newSetupModel(context.Background(), actions)
+	runBatch(model, model.start)
+	if model.err != "no browser" || model.nextPage() != 0 {
+		t.Fatalf("error %q, next page %d", model.err, model.nextPage())
+	}
+}
+
 func TestEscDuringSignInCancelsAndLateResultIsIgnored(t *testing.T) {
 	fake, actions := newFakeSetup()
 	fake.blockSignIn = true
