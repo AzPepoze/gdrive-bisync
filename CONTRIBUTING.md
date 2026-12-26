@@ -110,13 +110,20 @@ Include:
 
 | Path | Responsibility |
 |---|---|
-| `cmd/gdrive-bisync` | CLI and daemon lifecycle |
+| `cmd/gdrive-bisync` | Commands, and the wiring of installer, tray, dashboard and setup |
+| `cmd/gdrive-bisync/winres` | Windows icon and manifest. The manifest stops Windows from opening a console for the tray |
 | `internal/api` | Google Drive and OAuth |
 | `internal/appstate` | Runtime status, events, locks, and controls |
+| `internal/config` | Settings file of one drive |
 | `internal/core` | Sync planning and execution |
+| `internal/daemon` | The process that keeps one drive in sync |
+| `internal/desktop` | Windows installer, shortcut, terminal window, dialogs and notifications |
+| `internal/drives` | The list of drives and accounts, and where their files are |
 | `internal/store` | Sync database and backups |
 | `internal/services` | Logging, notifications, scanning, and systemd |
-| `internal/tui` | Bubble Tea dashboard |
+| `internal/supervisor` | Runs one hidden daemon per drive for the tray |
+| `internal/tray` | Windows tray icon and menu |
+| `internal/tui` | Bubble Tea dashboard, settings and setup screens |
 | `internal/update` | Release check, version block, and detection of a replaced program file |
 | `internal/utils` | Trash, restore, and path helpers |
 | `packaging/systemd` | The systemd user service shipped by packages and release archives |
@@ -137,6 +144,13 @@ Build the Arch package from your local clone instead of GitHub:
 ```bash
 cd packaging/arch/gdrive-bisync-git
 GDRIVE_BISYNC_SOURCE=file://$PWD/../../.. makepkg -si
+```
+
+After changing `assets/icon.png` or a file in `cmd/gdrive-bisync/winres`, rebuild the `.syso` files that hold them:
+
+```bash
+cd cmd/gdrive-bisync
+go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64,arm64
 ```
 
 Try a release locally without publishing:

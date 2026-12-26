@@ -2,7 +2,11 @@
 
 package desktop
 
-import "os"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+)
 
 const Supported = false
 
@@ -46,10 +50,13 @@ func PickFolder(string, string) (string, error) { return "", ErrUnsupported }
 
 func Notify(string, string) error { return ErrUnsupported }
 
-func Open(string) error { return ErrUnsupported }
+func Open(target string) error { return exec.Command("xdg-open", target).Start() }
 
 func ShowError(string, string) {}
 
 func Confirm(string, string) bool { return false }
 
-func DownloadsFolder() (string, error) { return "", ErrUnsupported }
+func DownloadsFolder() (string, error) {
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, "Downloads"), err
+}

@@ -24,9 +24,11 @@ builds:
 archives:
   - id: gdrive-bisync
     formats: ["tar.gz"]
+    # Windows gets the plain exe under a fixed name, so the README can link to it.
+    name_template: '{{ .ProjectName }}_{{ if ne .Os "windows" }}{{ .Version }}_{{ end }}{{ .Os }}_{{ .Arch }}'
     format_overrides:
       - goos: windows
-        formats: ["zip"]
+        formats: ["binary"]
     files:
       - README.md
       - src: config/config.example.json

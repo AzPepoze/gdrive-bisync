@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,8 @@ const (
 	pickFolderTitle   = "Choose the folder to sync"
 )
 
+var errTypeFolder = errors.New("type the whole path of the folder, then press enter")
+
 // ============================
 // Helpers
 // ============================
@@ -40,6 +43,14 @@ func foundClientFiles() []string {
 	}
 	files, _ := filepath.Glob(filepath.Join(folder, clientFilePattern))
 	return files
+}
+
+func pickFolder() (string, error) {
+	folder, err := desktop.PickFolder(pickFolderTitle, "")
+	if errors.Is(err, desktop.ErrUnsupported) {
+		return "", errTypeFolder
+	}
+	return folder, err
 }
 
 // signIn connects a new account, or renews the one that has the same email address.
@@ -132,7 +143,7 @@ func runSetupScreens(locations drives.Locations) (*drives.Drive, error) {
 		FoundClients:   foundClientFiles,
 		SignIn:         setup.signIn,
 		OpenLink:       desktop.Open,
-		PickFolder:     func() (string, error) { return desktop.PickFolder(pickFolderTitle, "") },
+		PickFolder:     pickFolder,
 		CheckLocalPath: setup.checkLocalPath,
 		Roots:          setup.roots,
 		Folders:        setup.folders,
