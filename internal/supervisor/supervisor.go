@@ -134,6 +134,14 @@ func (worker *worker) stop() {
 	worker.process = nil
 }
 
+// stateWithoutProcess is "starting" while a restart is due, so changing settings does not look like a problem.
+func (worker *worker) stateWithoutProcess() string {
+	if worker.needsUser {
+		return appstate.StateStopped
+	}
+	return appstate.StateStarting
+}
+
 func (worker *worker) status() DriveStatus {
 	status, err := appstate.ReadStatus(worker.paths.StatusFile)
 	if err != nil {
@@ -141,7 +149,7 @@ func (worker *worker) status() DriveStatus {
 	}
 	status.Paused = appstate.IsPaused(worker.paths.PauseFile)
 	if !worker.running() && status.State != appstate.StateError {
-		status.State = appstate.StateStopped
+		status.State = worker.stateWithoutProcess()
 	}
 	return DriveStatus{Drive: worker.drive, Status: status}
 }
