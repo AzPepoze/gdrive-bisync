@@ -123,6 +123,11 @@ func (config Config) ownFilePatterns() []string {
 	)
 }
 
+// OwnIgnore returns the user's patterns, without the ones that finish adds.
+func (config Config) OwnIgnore() []string {
+	return slices.Clone(config.Ignore[:len(config.Ignore)-len(config.ownFilePatterns())])
+}
+
 func compilePatterns(patterns []string) []*regexp.Regexp {
 	compiled := make([]*regexp.Regexp, 0, len(patterns))
 	for _, pattern := range patterns {

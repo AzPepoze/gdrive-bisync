@@ -256,6 +256,14 @@ func (registry *Registry) AccountIDFor(email string) string {
 	return registry.NewAccountID()
 }
 
+// Email is empty for an account from before email addresses were saved.
+func (registry *Registry) Email(accountID string) string {
+	if index := registry.accountIndex(accountID); index >= 0 {
+		return registry.Accounts[index].Email
+	}
+	return ""
+}
+
 func (registry *Registry) SaveAccount(account Account) error {
 	if index := registry.accountIndex(account.ID); index >= 0 {
 		registry.Accounts[index] = account

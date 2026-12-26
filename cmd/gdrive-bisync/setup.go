@@ -12,6 +12,7 @@ import (
 	"gdrive-bisync/internal/daemon"
 	"gdrive-bisync/internal/desktop"
 	"gdrive-bisync/internal/drives"
+	"gdrive-bisync/internal/supervisor"
 	"gdrive-bisync/internal/tui"
 )
 
@@ -63,14 +64,63 @@ func (setup setup) signIn(ctx context.Context, client api.ClientFile, showURL fu
 	if err != nil {
 		return drives.Account{}, err
 	}
-	account := drives.Account{ID: registry.AccountIDFor(signedIn.Email), Email: signedIn.Email}
-	paths := registry.AccountPaths(account.ID)
+	return saveSignIn(registry, registry.AccountIDFor(signedIn.Email), signedIn)
+}
+
+// signInAgain only accepts the account that the drive already uses: in another one every file would look deleted.
+func (setup setup) signInAgain(ctx context.Context, client api.ClientFile, showURL func(string), accountID string) (drives.Account, error) {
+	signedIn, err := api.SignIn(ctx, client, showURL)
+	if err != nil {
+		return drives.Account{}, err
+	}
+	registry, err := drives.Load(setup.locations)
+	if err != nil {
+		return drives.Account{}, err
+	}
+	expected := registry.Email(accountID)
+	if expected != "" && !strings.EqualFold(expected, signedIn.Email) {
+		return drives.Account{}, fmt.Errorf("you signed in as %s, but this drive belongs to %s", signedIn.Email, expected)
+	}
+	forget := expected == "" // Without a saved address it may be another account.
+	var account drives.Account
+	err = whileAccountStopped(registry, accountID, forget, func() error {
+		account, err = saveSignIn(registry, accountID, signedIn)
+		return err
+	})
+	return account, err
+}
+
+func saveSignIn(registry *drives.Registry, accountID string, signedIn *api.SignedIn) (drives.Account, error) {
+	account := drives.Account{ID: accountID, Email: signedIn.Email}
+	paths := registry.AccountPaths(accountID)
 	if err := signedIn.Save(paths.ClientFile, paths.TokenFile); err != nil {
 		return drives.Account{}, err
 	}
 	return account, registry.SaveAccount(account)
 }
 
+// whileAccountStopped runs work while no drive of the account syncs. It can forget their sync state, which makes
+// the next sync compare both sides again and delete nothing.
+func whileAccountStopped(registry *drives.Registry, accountID string, forget bool, work func() error) error {
+	for _, drive := range registry.Drives {
+		if drive.AccountID != accountID {
+			continue
+		}
+		inner, folder := work, describeDrive(registry, drive).SyncRoot
+		runtime := registry.DrivePaths(drive.ID).Runtime
+		work = func() error {
+			return supervisor.WhileStopped(runtime, func() error {
+				if forget && folder != "" {
+					if err := drives.ForgetSyncState(folder); err != nil {
+						return err
+					}
+				}
+				return inner()
+			})
+		}
+	}
+	return work()
+}
 func (setup setup) roots(ctx context.Context, accountID string) ([]api.Folder, error) {
 	drive, err := api.Connect(ctx, setup.locations.Account(accountID).TokenFile)
 	if err != nil {
@@ -103,12 +153,12 @@ func (setup setup) preview(ctx context.Context, request drives.NewDrive) (daemon
 	return daemon.PreviewFirstSync(ctx, setup.locations.Account(request.AccountID).TokenFile, settings)
 }
 
-func (setup setup) checkLocalPath(path string) error {
+func (setup setup) checkLocalPath(path, ownID string) error {
 	registry, err := drives.Load(setup.locations)
 	if err != nil {
 		return err
 	}
-	return registry.CheckLocalPath(path, "")
+	return registry.CheckLocalPath(path, ownID)
 }
 
 func (setup setup) freeName(wanted string) string {
@@ -127,6 +177,34 @@ func (setup setup) addDrive(request drives.NewDrive) (drives.Drive, error) {
 	return registry.AddDrive(request)
 }
 
+func (setup setup) changeFolders(driveID string, request drives.NewDrive) error {
+	registry, err := drives.Load(setup.locations)
+	if err != nil {
+		return err
+	}
+	return supervisor.WhileStopped(registry.DrivePaths(driveID).Runtime, func() error {
+		return registry.ChangeFolders(driveID, request)
+	})
+}
+
+func (setup setup) actions(registry *drives.Registry) tui.SetupActions {
+	return tui.SetupActions{
+		Accounts:       registry.Accounts,
+		FoundClients:   foundClientFiles,
+		SignIn:         setup.signIn,
+		OpenLink:       desktop.Open,
+		PickFolder:     pickFolder,
+		CheckLocalPath: func(path string) error { return setup.checkLocalPath(path, "") },
+		Roots:          setup.roots,
+		Folders:        setup.folders,
+		Preview:        setup.preview,
+		FreeName:       setup.freeName,
+		AddDrive:       setup.addDrive,
+		CanAutostart:   runsInstalled(),
+		Autostart:      len(registry.Drives) == 0 || autostart(),
+	}
+}
+
 // ============================
 // Entry point
 // ============================
@@ -137,22 +215,7 @@ func runSetupScreens(locations drives.Locations) (*drives.Drive, error) {
 	if err != nil {
 		return nil, err
 	}
-	setup := setup{locations: locations}
-	result, err := tui.RunSetup(context.Background(), tui.SetupActions{
-		Accounts:       registry.Accounts,
-		FoundClients:   foundClientFiles,
-		SignIn:         setup.signIn,
-		OpenLink:       desktop.Open,
-		PickFolder:     pickFolder,
-		CheckLocalPath: setup.checkLocalPath,
-		Roots:          setup.roots,
-		Folders:        setup.folders,
-		Preview:        setup.preview,
-		FreeName:       setup.freeName,
-		AddDrive:       setup.addDrive,
-		CanAutostart:   runsInstalled(),
-		Autostart:      len(registry.Drives) == 0 || autostart(),
-	})
+	result, err := tui.RunSetup(context.Background(), setup{locations: locations}.actions(registry))
 	if err != nil || !result.Finished {
 		return nil, err
 	}
