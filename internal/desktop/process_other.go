@@ -25,3 +25,23 @@ func RunInNewConsole(string, ...string) error { return ErrUnsupported }
 func StartHidden(string, ...string) (*HiddenProcess, error) { return nil, ErrUnsupported }
 
 func OwnPath() (string, error) { return os.Executable() }
+
+func DefaultInstallation() (Installation, error) { return Installation{}, ErrUnsupported }
+
+func (Installation) Holds(string) bool { return false }
+
+func (Installation) Version() string { return "" }
+
+func (Installation) Install(string, string) error { return ErrUnsupported }
+
+func (Installation) Uninstall() error { return ErrUnsupported }
+
+func (Installation) SetAutostart(bool) error { return ErrUnsupported }
+
+func (Installation) Autostart() (bool, error) { return false, ErrUnsupported }
+
+func PickFolder(string, string) (string, error) { return "", ErrUnsupported }
+
+func Notify(string, string) error { return ErrUnsupported }
+
+func Open(string) error { return ErrUnsupported }

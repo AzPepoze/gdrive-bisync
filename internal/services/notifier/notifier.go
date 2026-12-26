@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"gdrive-bisync/internal/desktop"
 	"gdrive-bisync/internal/services/logger"
 )
 
@@ -83,8 +84,15 @@ func (notifier *Notifier) deliver(urgency, title, message string) {
 }
 
 func sendDesktopNotification(ctx context.Context, urgency, title, message string) error {
-	if runtime.GOOS != "linux" {
+	switch runtime.GOOS {
+	case "windows":
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return desktop.Notify(title, message)
+	case "linux":
+		return exec.CommandContext(ctx, "notify-send", "--app-name=gdrive-bisync", "--urgency="+urgency, title, message).Run()
+	default:
 		return fmt.Errorf("desktop notifications are unsupported on %s", runtime.GOOS)
 	}
-	return exec.CommandContext(ctx, "notify-send", "--app-name=gdrive-bisync", "--urgency="+urgency, title, message).Run()
 }
