@@ -28,8 +28,6 @@ import (
 
 const (
 	controlPollInterval = 500 * time.Millisecond
-	lockWait            = 3 * time.Second
-	lockRetryDelay      = 100 * time.Millisecond
 	timeLayout          = "2006-01-02 15:04:05"
 )
 
@@ -111,18 +109,6 @@ func newDaemon(target Target, options Options, connect connector) *daemon {
 		notifier:     desktopNotifier,
 		updates:      updates,
 		reporter:     newReporter(target.Runtime, updates.message, initial),
-	}
-}
-
-// acquireLock waits a moment, because a program that only checks the lock holds it briefly.
-func acquireLock(path string) (*appstate.InstanceLock, error) {
-	deadline := time.Now().Add(lockWait)
-	for {
-		lock, err := appstate.AcquireInstanceLock(path)
-		if err == nil || time.Now().After(deadline) {
-			return lock, err
-		}
-		time.Sleep(lockRetryDelay)
 	}
 }
 
@@ -362,7 +348,7 @@ func runWith(ctx context.Context, target Target, options Options, connect connec
 	if err := target.Runtime.EnsureDirectory(); err != nil {
 		return err
 	}
-	lock, err := acquireLock(target.Runtime.LockFile)
+	lock, err := appstate.WaitForInstanceLock(target.Runtime.LockFile)
 	if err != nil {
 		return needsUser(err)
 	}

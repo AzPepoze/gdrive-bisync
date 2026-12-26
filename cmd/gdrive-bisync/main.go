@@ -42,10 +42,12 @@ type flags struct {
 	tui              bool
 	tray             bool
 	daemon           bool
+	addDrive         bool
+	uninstall        bool
 	drive            string
 	sync             daemon.Options
 	trash            trashRequest
-	// count leaves out --drive, which alone opens that drive's dashboard.
+	// count leaves out --drive and --add-drive, which alone still open a window.
 	count int
 }
 
@@ -81,9 +83,14 @@ func readFlags() flags {
 	pflag.StringVar(&given.drive, "drive", "", "Name of the drive to use (default: the first one)")
 	pflag.BoolVar(&given.daemon, "daemon", false, "Sync one drive in this process")
 	pflag.BoolVar(&given.tray, "tray", false, "Sync every drive and show the tray icon (Windows only)")
+	pflag.BoolVar(&given.addDrive, "add-drive", false, "Open the setup screens to add a drive")
+	pflag.BoolVar(&given.uninstall, "uninstall", false, "Remove the installed program and keep all synced files (Windows only)")
 	pflag.Parse()
 	given.count = pflag.NFlag()
 	if given.drive != "" {
+		given.count--
+	}
+	if given.addDrive {
 		given.count--
 	}
 	return given
@@ -224,7 +231,10 @@ func run(given flags) int {
 		return runServiceCommand(given.installService)
 	}
 	if openedFromDesktop(given) {
-		return openFromDesktop(locations)
+		return openFromDesktop(locations, given)
+	}
+	if given.uninstall {
+		return runUninstall(locations)
 	}
 	if given.tray {
 		return runTray(locations)
@@ -238,7 +248,7 @@ func run(given flags) int {
 		return runSetup(registry)
 	}
 	if given.tui || shouldOpenTUI(given.count, stdoutIsTerminal()) {
-		return runDashboard(locations, given.drive)
+		return runDashboard(locations, given)
 	}
 	return runDriveCommand(registry, given)
 }

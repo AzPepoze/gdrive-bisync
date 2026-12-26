@@ -46,27 +46,32 @@ func LeaveConsole() {
 	_, _, _ = procFreeConsole.Call()
 }
 
-// RunInNewConsole opens a terminal window, runs a program in it and waits until it ends.
+// RunInNewConsole opens a terminal window, runs a program in it and returns its exit code.
 // The program must be a new process, because this one started without console input and output.
-func RunInNewConsole(program string, args ...string) error {
+// Closing the window also ends the caller, so a program that must keep running may not call this.
+func RunInNewConsole(program string, args ...string) (int, error) {
 	if opened, _, err := procAllocConsole.Call(); opened == 0 {
-		return err
+		return 0, err
 	}
 	defer LeaveConsole()
 
 	commandLine, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(append([]string{program}, args...)))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	startup := windows.StartupInfo{Cb: uint32(unsafe.Sizeof(windows.StartupInfo{}))}
 	var process windows.ProcessInformation
 	if err := windows.CreateProcess(nil, commandLine, nil, nil, false, 0, nil, nil, &startup, &process); err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = windows.CloseHandle(process.Process) }()
 	_ = windows.CloseHandle(process.Thread)
-	_, err = windows.WaitForSingleObject(process.Process, windows.INFINITE)
-	return err
+	if _, err := windows.WaitForSingleObject(process.Process, windows.INFINITE); err != nil {
+		return 0, err
+	}
+	var code uint32
+	err = windows.GetExitCodeProcess(process.Process, &code)
+	return int(code), err
 }
 
 // ============================
@@ -75,6 +80,16 @@ func RunInNewConsole(program string, args ...string) error {
 
 type HiddenProcess struct {
 	command *exec.Cmd
+}
+
+// StartDetached starts a program that has no console at all and outlives this one.
+func StartDetached(program string, args ...string) error {
+	command := exec.Command(program, args...)
+	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}
+	if err := command.Start(); err != nil {
+		return err
+	}
+	return command.Process.Release()
 }
 
 // StartHidden starts a program that keeps running without a window.

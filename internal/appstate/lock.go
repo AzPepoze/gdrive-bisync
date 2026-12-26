@@ -3,6 +3,12 @@ package appstate
 import (
 	"fmt"
 	"os"
+	"time"
+)
+
+const (
+	lockWait       = 3 * time.Second
+	lockRetryDelay = 100 * time.Millisecond
 )
 
 type InstanceLock struct {
@@ -67,4 +73,16 @@ func IsLocked(path string) bool {
 		_ = unlockFile(file)
 	}
 	return !locked
+}
+
+// WaitForInstanceLock waits a moment, because a program that only checks the lock holds it briefly.
+func WaitForInstanceLock(path string) (*InstanceLock, error) {
+	deadline := time.Now().Add(lockWait)
+	for {
+		lock, err := AcquireInstanceLock(path)
+		if err == nil || time.Now().After(deadline) {
+			return lock, err
+		}
+		time.Sleep(lockRetryDelay)
+	}
 }

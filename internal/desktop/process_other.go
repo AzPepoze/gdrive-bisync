@@ -20,7 +20,9 @@ func OwnsConsole() bool { return false }
 
 func LeaveConsole() {}
 
-func RunInNewConsole(string, ...string) error { return ErrUnsupported }
+func RunInNewConsole(string, ...string) (int, error) { return 0, ErrUnsupported }
+
+func StartDetached(string, ...string) error { return ErrUnsupported }
 
 func StartHidden(string, ...string) (*HiddenProcess, error) { return nil, ErrUnsupported }
 
@@ -45,3 +47,9 @@ func PickFolder(string, string) (string, error) { return "", ErrUnsupported }
 func Notify(string, string) error { return ErrUnsupported }
 
 func Open(string) error { return ErrUnsupported }
+
+func ShowError(string, string) {}
+
+func Confirm(string, string) bool { return false }
+
+func DownloadsFolder() (string, error) { return "", ErrUnsupported }

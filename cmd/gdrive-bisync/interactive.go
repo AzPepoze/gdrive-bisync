@@ -7,30 +7,75 @@ import (
 	"os"
 
 	"gdrive-bisync/internal/api"
+	"gdrive-bisync/internal/desktop"
 	"gdrive-bisync/internal/drives"
 	"gdrive-bisync/internal/services/logger"
-	"gdrive-bisync/internal/supervisor"
 	"gdrive-bisync/internal/tui"
 )
 
-func runDashboard(locations drives.Locations, driveName string) int {
+const startHint = `
+The drive is ready. Start syncing now:
+  gdrive-bisync %s %s %q
+Or keep the first drive syncing in the background:
+  gdrive-bisync --install-service
+`
+
+// runDashboard opens the setup screens first when there is no drive yet or the user wants another one.
+func runDashboard(locations drives.Locations, given flags) int {
+	logger.SilenceConsole()
 	registry, err := drives.Load(locations)
 	if err != nil {
-		return fail("Failed to read the list of drives", err)
+		return failInTerminal("Failed to read the list of drives", err)
+	}
+	driveName := given.drive
+	if given.addDrive || len(registry.Drives) == 0 {
+		added, err := runSetupScreens(locations)
+		if err != nil {
+			return failInTerminal("Setup failed", err)
+		}
+		if added == nil {
+			return 0
+		}
+		if !desktop.Supported {
+			fmt.Printf(startHint, daemonFlag, driveFlag, added.Name)
+			return 0
+		}
+		driveName = added.ID
+	}
+	if err := startSyncing(locations); err != nil {
+		return failInTerminal("Failed to start the tray", err)
+	}
+	return showDashboard(locations, driveName)
+}
+
+func showDashboard(locations drives.Locations, driveName string) int {
+	registry, err := drives.Load(locations)
+	if err != nil {
+		return failInTerminal("Failed to read the list of drives", err)
 	}
 	current, err := openSession(registry, driveName)
 	if err != nil {
-		logger.Error("Failed to open the drive", "error", err)
-		return supervisor.ExitNeedsUser
+		return failInTerminal("Failed to open the drive", err)
 	}
-	logger.SilenceConsole()
 	if err := tui.RunTerminal(current.runtime, current.localPath, current.tokenFile(), current.config); err != nil {
-		logger.Init(false)
-		return fail("TUI failed", err)
+		return failInTerminal("TUI failed", err)
 	}
 	return 0
 }
 
+// startSyncing leaves other systems alone: there a service or a terminal keeps the sync running.
+func startSyncing(locations drives.Locations) error {
+	if !desktop.Supported {
+		return nil
+	}
+	return startTray(locations)
+}
+
+// failInTerminal also writes the log file, because the terminal window closes right after.
+func failInTerminal(message string, err error) int {
+	logger.Init(true)
+	return fail(message, err)
+}
 func runSetup(registry *drives.Registry) int {
 	logger.Init(true)
 	paths := registry.AccountPaths(drives.MainID)

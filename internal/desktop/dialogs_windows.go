@@ -24,7 +24,8 @@ func PickFolder(title, start string) (string, error) {
 }
 
 func pickerOptions(title, start string) []zenity.Option {
-	options := []zenity.Option{zenity.Directory(), zenity.Title(title)}
+	terminal := windows.GetForegroundWindow() // Without an owner the dialog can open behind the terminal.
+	options := []zenity.Option{zenity.Directory(), zenity.Title(title), zenity.Attach(terminal)}
 	if start != "" {
 		options = append(options, zenity.Filename(start))
 	}
@@ -33,6 +34,19 @@ func pickerOptions(title, start string) []zenity.Option {
 
 func Notify(title, message string) error {
 	return zenity.Notify(message, zenity.Title(title))
+}
+
+func ShowError(title, message string) {
+	_ = zenity.Error(message, zenity.Title(title))
+}
+
+func Confirm(title, message string) bool {
+	return zenity.Question(message, zenity.Title(title)) == nil
+}
+
+// DownloadsFolder also finds a Downloads folder that the user moved to another place.
+func DownloadsFolder() (string, error) {
+	return windows.KnownFolderPath(windows.FOLDERID_Downloads, 0)
 }
 
 // Open opens an existing folder or an https link in the default app. Anything else is refused, so no file runs.

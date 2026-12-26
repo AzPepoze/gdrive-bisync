@@ -195,6 +195,15 @@ func (registry *Registry) checkName(name, ownID string) error {
 	return nil
 }
 
+// FreeName adds a number to a name that is already taken.
+func (registry *Registry) FreeName(wanted string) string {
+	name := wanted
+	for number := 2; errors.Is(registry.checkName(name, ""), ErrNameTaken); number++ {
+		name = fmt.Sprintf("%s %d", wanted, number)
+	}
+	return name
+}
+
 func (registry *Registry) freeDriveID() string {
 	taken := func(id string) bool {
 		return registry.driveIndex(id) >= 0 || isFile(registry.DrivePaths(id).ConfigFile)
@@ -212,6 +221,16 @@ func (registry *Registry) NewAccountID() string {
 		return registry.accountIndex(id) >= 0 || isFile(registry.AccountPaths(id).TokenFile)
 	}
 	return firstFreeID("account", taken)
+}
+
+// AccountIDFor returns the account with this email address, or an unused ID.
+func (registry *Registry) AccountIDFor(email string) string {
+	for _, account := range registry.Accounts {
+		if email != "" && strings.EqualFold(account.Email, email) {
+			return account.ID
+		}
+	}
+	return registry.NewAccountID()
 }
 
 func (registry *Registry) SaveAccount(account Account) error {

@@ -64,6 +64,31 @@ func TestOldSetupIsTheFirstDriveWithoutMovingFiles(t *testing.T) {
 	}
 }
 
+func TestFreeNameAddsANumberToATakenName(t *testing.T) {
+	registry := loadRegistry(t, testLocations(t))
+	addDrive(t, registry, "Work", t.TempDir())
+	addDrive(t, registry, "Work 2", t.TempDir())
+	if got := registry.FreeName("work"); got != "work 3" {
+		t.Fatalf("FreeName = %q, want %q", got, "work 3")
+	}
+	if got := registry.FreeName("Photos"); got != "Photos" {
+		t.Fatalf("FreeName = %q, want %q", got, "Photos")
+	}
+}
+
+func TestSigningInAgainKeepsTheAccount(t *testing.T) {
+	registry := loadRegistry(t, testLocations(t))
+	if err := registry.SaveAccount(Account{ID: "account-7", Email: "Person@example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := registry.AccountIDFor("person@example.test"); got != "account-7" {
+		t.Fatalf("same email got account %q", got)
+	}
+	if got := registry.AccountIDFor("other@example.test"); got == "account-7" {
+		t.Fatal("another email got the same account")
+	}
+}
+
 func TestNewComputerHasNoDrives(t *testing.T) {
 	registry := loadRegistry(t, testLocations(t))
 	if _, err := registry.Find(""); !errors.Is(err, ErrUnknownDrive) {

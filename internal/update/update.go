@@ -102,6 +102,13 @@ func leadingDigits(text string) string {
 	return text[:end]
 }
 
+// Newer reports whether version is a later release than other. Versions it cannot read are never newer.
+func Newer(version, other string) bool {
+	left, leftOK := parseVersion(other)
+	right, rightOK := parseVersion(version)
+	return leftOK && rightOK && lessVersion(left, right)
+}
+
 func lessVersion(left [3]int, right [3]int) bool {
 	for index := range versionPartCount {
 		if left[index] != right[index] {
