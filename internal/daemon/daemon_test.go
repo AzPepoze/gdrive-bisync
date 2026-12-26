@@ -51,7 +51,7 @@ func testTarget(t *testing.T) Target {
 
 func startDaemon(target Target, drive api.DriveClient) <-chan error {
 	ended := make(chan error, 1)
-	connect := func(context.Context, string) (api.DriveClient, error) { return drive, nil }
+	connect := func(context.Context, Target) (api.DriveClient, error) { return drive, nil }
 	go func() { ended <- runWith(context.Background(), target, Options{}, connect) }()
 	return ended
 }

@@ -59,7 +59,7 @@ type Options struct {
 	AllowUnsafeDeletes bool
 }
 
-type connector func(ctx context.Context, tokenFile string) (api.DriveClient, error)
+type connector func(ctx context.Context, target Target) (api.DriveClient, error)
 
 type daemon struct {
 	target       Target
@@ -82,11 +82,12 @@ func needsUser(err error) error {
 	return fmt.Errorf("%w: %w", ErrNeedsUser, err)
 }
 
-func connectGoogle(ctx context.Context, tokenFile string) (api.DriveClient, error) {
-	driveService, err := api.Connect(ctx, tokenFile)
+func connectGoogle(ctx context.Context, target Target) (api.DriveClient, error) {
+	driveService, err := api.Connect(ctx, target.TokenFile)
 	if err != nil {
 		return nil, err
 	}
+	driveService.FollowFolder(target.Config.RemoteFolderID)
 	return driveService, nil
 }
 
@@ -172,7 +173,7 @@ func (daemon *daemon) removeSavedState() {
 }
 
 func (daemon *daemon) connect(ctx context.Context) error {
-	driveService, err := daemon.connectDrive(ctx, daemon.target.TokenFile)
+	driveService, err := daemon.connectDrive(ctx, daemon.target)
 	if err != nil {
 		return needsUser(daemon.critical("authentication", "Google Drive authentication failed", err))
 	}

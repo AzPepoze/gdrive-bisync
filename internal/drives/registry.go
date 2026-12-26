@@ -143,6 +143,15 @@ func (registry *Registry) AddDrive(request NewDrive) (Drive, error) {
 	return drive, registry.save()
 }
 
+// AddMainDrive lists the first drive with the settings that its file already has, for setups without the setup screens.
+func (registry *Registry) AddMainDrive() error {
+	if len(registry.Drives) > 0 {
+		return nil
+	}
+	registry.Drives = []Drive{{ID: MainID, Name: defaultDriveName, AccountID: MainID}}
+	return registry.save()
+}
+
 func (registry *Registry) RenameDrive(id, name string) error {
 	name = strings.TrimSpace(name)
 	if err := registry.checkName(name, id); err != nil {

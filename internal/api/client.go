@@ -66,6 +66,7 @@ type CreateFolderRequest struct {
 type DriveService struct {
 	srv     *drive.Service
 	fileIDs fileIDPool
+	feed    changeFeed
 }
 
 var _ DriveClient = (*DriveService)(nil)
