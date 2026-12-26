@@ -37,6 +37,7 @@ type fakeSetup struct {
 	found           []string
 	opened          []string
 	added           []drives.NewDrive
+	changed         []drives.NewDrive
 	previews        int
 	previewFailures int
 	overlap         bool
@@ -70,6 +71,10 @@ func newFakeSetup() (*fakeSetup, SetupActions) {
 		AddDrive: func(request drives.NewDrive) (drives.Drive, error) {
 			fake.added = append(fake.added, request)
 			return drives.Drive{ID: "drive-1", Name: request.Name}, nil
+		},
+		ChangeFolders: func(request drives.NewDrive) error {
+			fake.changed = append(fake.changed, request)
+			return nil
 		},
 		CanAutostart: true,
 		Autostart:    true,
@@ -332,6 +337,63 @@ func TestPreviewErrorOffersRetry(t *testing.T) {
 	settle(t, model, enterKey(model))
 	if fake.previews != 2 || model.err != "" || model.plan.Uploads != 2 {
 		t.Fatalf("retry: previews %d, error %q, plan %+v", fake.previews, model.err, model.plan)
+	}
+}
+
+func TestChangeFoldersSavesOnceAndNeverAdds(t *testing.T) {
+	fake, actions := newFakeSetup()
+	local := t.TempDir()
+	actions.Task = TaskChangeFolders
+	actions.Accounts = []drives.Account{{ID: testAccountID, Email: testAccountMail}}
+	actions.Drive = drives.Drive{ID: "drive-1", Name: "Photos", AccountID: testAccountID}
+	actions.LocalPath = local
+	model := newSetupModel(context.Background(), actions)
+	assertScreen(t, model, screenLocalFolder)
+
+	settle(t, model, settle(t, model, enterKey(model)))
+	assertScreen(t, model, screenDriveFolder)
+	preview := enterKey(model)
+	assertScreen(t, model, screenCheck)
+	settle(t, model, preview)
+	settle(t, model, enterKey(model))
+
+	want := drives.NewDrive{Name: "Photos", AccountID: testAccountID, RemoteFolderID: testRootID, RemotePath: testRootName, LocalPath: local}
+	if len(fake.changed) != 1 || fake.changed[0] != want {
+		t.Fatalf("ChangeFolders got %+v, want %+v", fake.changed, want)
+	}
+	if len(fake.added) != 0 {
+		t.Fatal("AddDrive ran for a change of folders")
+	}
+	if result := model.result(); !result.Finished || len(result.Added) != 0 {
+		t.Fatalf("result %+v", result)
+	}
+}
+
+func TestEscOnFirstChangeFoldersScreenEndsUnfinished(t *testing.T) {
+	fake, actions := newFakeSetup()
+	actions.Task = TaskChangeFolders
+	actions.Drive = drives.Drive{ID: "drive-1", Name: "Photos"}
+	actions.LocalPath = t.TempDir()
+	model := newSetupModel(context.Background(), actions)
+	press(model, tea.KeyMsg{Type: tea.KeyEsc})
+	if model.result().Finished || len(fake.changed) != 0 {
+		t.Fatalf("finished %v, changed %d", model.result().Finished, len(fake.changed))
+	}
+}
+
+func TestReconnectEndsAfterOneSignIn(t *testing.T) {
+	fake, actions := newFakeSetup()
+	fake.accountFor["id-1"] = drives.Account{ID: testAccountID, Email: testAccountMail}
+	actions.Task = TaskReconnect
+	actions.Client = api.ClientFile{Content: []byte("{}"), ClientID: "id-1"}
+	model := newSetupModel(context.Background(), actions)
+
+	settle(t, model, model.start)
+	if len(fake.signInClientIDs) != 1 {
+		t.Fatalf("sign-ins %v, want one", fake.signInClientIDs)
+	}
+	if result := model.result(); !result.Finished || len(result.Added) != 0 {
+		t.Fatalf("result %+v", result)
 	}
 }
 

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -15,28 +16,41 @@ import (
 // ============================
 
 const (
-	setupStepCount     = 5
 	setupDefaultWidth  = 80
 	setupDefaultHeight = 24
 	setupMinListRows   = 3
 	setupChromeLines   = 9
 	setupTitle         = "gdrive-bisync setup"
+	changeTitleFormat  = "Change folders of %s"
+	reconnectTitle     = "Sign in to Google again"
 	setupStepFormat    = "Step %d of %d  %s"
 )
 
-var setupStepNames = []string{"Google client", "Sign in", "Folder on this PC", "Folder on Google Drive", "Check and start"}
-
-var screenSteps = map[setupScreen]int{
-	screenAccounts:      1,
-	screenClients:       1,
-	screenSignIn:        2,
-	screenSignedIn:      2,
-	screenAccountChoice: 2,
-	screenLocalFolder:   3,
-	screenDriveFolder:   4,
-	screenDriveName:     4,
-	screenCheck:         5,
-	screenDone:          5,
+var setupPlans = map[SetupTask]setupPlan{
+	TaskAddDrive: {
+		title:       func(string) string { return setupTitle },
+		names:       []string{"Google client", "Sign in", "Folder on this PC", "Folder on Google Drive", "Check and start"},
+		steps:       map[setupScreen]int{screenAccounts: 1, screenClients: 1, screenSignIn: 2, screenSignedIn: 2, screenAccountChoice: 2, screenLocalFolder: 3, screenDriveFolder: 4, screenDriveName: 4, screenCheck: 5, screenDone: 5},
+		back:        setupBack,
+		afterFolder: screenDriveName,
+		confirm:     checkFooter,
+		busy:        addingText,
+	},
+	TaskChangeFolders: {
+		title:       func(name string) string { return fmt.Sprintf(changeTitleFormat, name) },
+		names:       []string{"Folder on this PC", "Folder on Google Drive", "Check and start"},
+		steps:       map[setupScreen]int{screenLocalFolder: 1, screenDriveFolder: 2, screenCheck: 3},
+		back:        map[setupScreen]setupScreen{screenDriveFolder: screenLocalFolder, screenCheck: screenDriveFolder},
+		afterFolder: screenCheck,
+		confirm:     changeCheckFooter,
+		busy:        changingText,
+	},
+	TaskReconnect: {
+		title: func(string) string { return reconnectTitle },
+		names: []string{"Google client", "Sign in"},
+		steps: map[setupScreen]int{screenClients: 1, screenSignIn: 2},
+		back:  map[setupScreen]setupScreen{screenSignIn: screenClients},
+	},
 }
 
 var setupBack = map[setupScreen]setupScreen{
@@ -54,6 +68,14 @@ var setupBack = map[setupScreen]setupScreen{
 // Types
 // ============================
 
+type SetupTask int
+
+const (
+	TaskAddDrive SetupTask = iota
+	TaskChangeFolders
+	TaskReconnect
+)
+
 type SetupActions struct {
 	Accounts       []drives.Account
 	FoundClients   func() []string
@@ -68,6 +90,22 @@ type SetupActions struct {
 	AddDrive       func(request drives.NewDrive) (drives.Drive, error)
 	CanAutostart   bool
 	Autostart      bool // the state of the check box at the start
+	Task           SetupTask
+	Drive          drives.Drive   // for the two new tasks
+	LocalPath      string         // TaskChangeFolders: the folder now
+	Client         api.ClientFile // TaskReconnect; empty Content: start on the client file screen
+	ChangeFolders  func(request drives.NewDrive) error
+}
+
+// setupPlan holds what differs between the wizard's tasks.
+type setupPlan struct {
+	title       func(name string) string
+	names       []string
+	steps       map[setupScreen]int
+	back        map[setupScreen]setupScreen
+	afterFolder setupScreen
+	confirm     string
+	busy        string
 }
 
 type SetupResult struct {
@@ -192,8 +230,8 @@ func (m *setupModel) handle(message tea.Msg) tea.Cmd {
 		return m.onPreview(message)
 	case elapsedMsg:
 		return m.onElapsed(message)
-	case addedMsg:
-		return m.onAdded(message)
+	case savedMsg:
+		return m.onSaved(message)
 	}
 	return nil
 }
@@ -229,10 +267,20 @@ func (m *setupModel) screenKey(key tea.KeyMsg) tea.Cmd {
 // ============================
 
 func (m *setupModel) first() tea.Cmd {
+	switch m.actions.Task {
+	case TaskChangeFolders:
+		return m.startChangeFolders()
+	case TaskReconnect:
+		return m.startReconnect()
+	}
 	if len(m.accounts) > 0 {
 		return m.enter(screenAccounts)
 	}
 	return m.enter(screenClients)
+}
+
+func (m *setupModel) taskPlan() setupPlan {
+	return setupPlans[m.actions.Task]
 }
 
 func (m *setupModel) enter(screen setupScreen) tea.Cmd {
@@ -267,7 +315,7 @@ func (m *setupModel) onEnter() tea.Cmd {
 }
 
 func (m *setupModel) back() tea.Cmd {
-	previous, ok := setupBack[m.screen]
+	previous, ok := m.taskPlan().back[m.screen]
 	if !ok || (m.screen == screenClients && len(m.accounts) == 0) {
 		return m.quit()
 	}
@@ -306,6 +354,15 @@ func (m *setupModel) isCurrent(run int) bool {
 // ============================
 // Helpers
 // ============================
+
+func accountFor(accounts []drives.Account, id string) drives.Account {
+	for _, account := range accounts {
+		if account.ID == id {
+			return account
+		}
+	}
+	return drives.Account{ID: id}
+}
 
 func upsertAccount(accounts []drives.Account, account drives.Account) []drives.Account {
 	for index := range accounts {

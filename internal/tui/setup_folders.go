@@ -62,8 +62,14 @@ type localCheckedMsg struct {
 // ============================
 
 func (m *setupModel) enterLocal() tea.Cmd {
-	m.input.clear()
+	m.input.set(m.actions.LocalPath)
 	return nil
+}
+
+func (m *setupModel) startChangeFolders() tea.Cmd {
+	m.name = m.actions.Drive.Name
+	m.account = accountFor(m.accounts, m.actions.Drive.AccountID)
+	return m.enter(screenLocalFolder)
 }
 
 func (m *setupModel) localKey(key tea.KeyMsg) tea.Cmd {
@@ -251,7 +257,7 @@ func (m *setupModel) enterRow() tea.Cmd {
 	folder := m.items[index]
 	m.chosen = folder
 	m.chosenPath = m.pathFor(folder)
-	return m.enter(screenDriveName)
+	return m.enter(m.taskPlan().afterFolder)
 }
 
 func (m *setupModel) pathFor(folder api.Folder) string {

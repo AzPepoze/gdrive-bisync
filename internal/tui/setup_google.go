@@ -328,6 +328,15 @@ func fileNames(paths []string) string {
 // Sign-in screen
 // ============================
 
+func (m *setupModel) startReconnect() tea.Cmd {
+	if len(m.actions.Client.Content) == 0 {
+		return m.enter(screenClients)
+	}
+	m.queue = []api.ClientFile{m.actions.Client}
+	m.signInTotal = 1
+	return m.startSignIn()
+}
+
 func (m *setupModel) startSignIn() tea.Cmd {
 	m.enter(screenSignIn)
 	m.signInFailed = false
@@ -405,6 +414,10 @@ func (m *setupModel) onSignInDone(message signInDoneMsg) tea.Cmd {
 		return nil
 	}
 	m.accounts = upsertAccount(m.accounts, message.account)
+	if m.actions.Task == TaskReconnect {
+		m.finished = true
+		return m.quit()
+	}
 	m.signedNow = append(m.signedNow, message.account)
 	m.queue = m.queue[1:]
 	if len(m.queue) > 0 {

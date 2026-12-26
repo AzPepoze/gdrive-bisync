@@ -21,6 +21,8 @@ const (
 	elapsedFormat       = "Elapsed %d s"
 	addingText          = "Adding this drive…"
 	matchText           = "Both sides already match."
+	changingText        = "Saving these folders…"
+	changeCheckFooter   = "enter save these folders · esc back · ctrl+c quit"
 	checkFooter         = "enter add this drive · esc back · ctrl+c quit"
 	checkRunFooter      = "esc cancel · ctrl+c quit"
 	checkRetryFooter    = "enter try again · esc back"
@@ -60,7 +62,7 @@ type elapsedMsg struct {
 	run int
 }
 
-type addedMsg struct {
+type savedMsg struct {
 	run   int
 	drive drives.Drive
 	err   error
@@ -139,17 +141,27 @@ func (m *setupModel) startAdd() tea.Cmd {
 	m.locked = true
 	m.err = ""
 	run := m.newRun()
-	return addCmd(m.actions.AddDrive, run, m.newDrive())
+	return saveCmd(m.saveFunc(), run, m.newDrive())
 }
 
-func addCmd(add func(drives.NewDrive) (drives.Drive, error), run int, request drives.NewDrive) tea.Cmd {
+func (m *setupModel) saveFunc() func(drives.NewDrive) (drives.Drive, error) {
+	if m.actions.Task == TaskChangeFolders {
+		change, drive := m.actions.ChangeFolders, m.actions.Drive
+		return func(request drives.NewDrive) (drives.Drive, error) {
+			return drive, change(request)
+		}
+	}
+	return m.actions.AddDrive
+}
+
+func saveCmd(save func(drives.NewDrive) (drives.Drive, error), run int, request drives.NewDrive) tea.Cmd {
 	return func() tea.Msg {
-		drive, err := add(request)
-		return addedMsg{run: run, drive: drive, err: err}
+		drive, err := save(request)
+		return savedMsg{run: run, drive: drive, err: err}
 	}
 }
 
-func (m *setupModel) onAdded(message addedMsg) tea.Cmd {
+func (m *setupModel) onSaved(message savedMsg) tea.Cmd {
 	m.locked = false
 	if !m.isCurrent(message.run) {
 		return nil
@@ -158,13 +170,17 @@ func (m *setupModel) onAdded(message addedMsg) tea.Cmd {
 		m.err = message.err.Error()
 		return nil
 	}
+	if m.actions.Task != TaskAddDrive {
+		m.finished = true
+		return m.quit()
+	}
 	m.added = append(m.added, message.drive)
 	return m.enter(screenDone)
 }
 
 func (m *setupModel) checkView() (string, string) {
 	if m.locked {
-		return addingText, quitFooter
+		return m.taskPlan().busy, quitFooter
 	}
 	if m.checking {
 		return comparingText + "\n" + fmt.Sprintf(elapsedFormat, m.elapsed), checkRunFooter
@@ -172,7 +188,7 @@ func (m *setupModel) checkView() (string, string) {
 	if m.previewFailed {
 		return "", checkRetryFooter
 	}
-	return m.summaryText(), checkFooter
+	return m.summaryText(), m.taskPlan().confirm
 }
 
 func (m *setupModel) summaryText() string {

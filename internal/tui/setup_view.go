@@ -42,7 +42,7 @@ func (m *setupModel) View() string {
 	body, keys := m.screenView()
 	width := m.contentWidth()
 	return strings.Join([]string{
-		titleStyle.Render(setupTitle),
+		titleStyle.Render(m.taskPlan().title(m.actions.Drive.Name)),
 		dimStyle.Render(m.stepLine()),
 		"",
 		body,
@@ -80,8 +80,9 @@ func (m *setupModel) screenView() (string, string) {
 }
 
 func (m *setupModel) stepLine() string {
-	step := screenSteps[m.screen]
-	return fmt.Sprintf(setupStepFormat, step, setupStepCount, setupStepNames[step-1])
+	plan := m.taskPlan()
+	step := plan.steps[m.screen]
+	return fmt.Sprintf(setupStepFormat, step, len(plan.names), plan.names[step-1])
 }
 
 func (m *setupModel) contentWidth() int {

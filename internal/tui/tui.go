@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"hash/fnv"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,6 +16,7 @@ import (
 
 	"gdrive-bisync/internal/appstate"
 	"gdrive-bisync/internal/config"
+	"gdrive-bisync/internal/drives"
 	"gdrive-bisync/internal/utils"
 )
 
@@ -24,10 +27,13 @@ const (
 	pageTrash
 	pageSafety
 	pageSystem
+	pageSettings
 	pageHelp
 )
 
-var pageNames = []string{"Overview", "Activity", "Logs", "Trash", "Safety", "System", "Help"}
+var pageNames = []string{"Overview", "Activity", "Logs", "Trash", "Safety", "System", "Settings", "Help"}
+
+const driveRefreshInterval = 5 * time.Second
 
 var (
 	accent     = lipgloss.Color("26")
@@ -47,6 +53,58 @@ var categoryPalette = []lipgloss.Color{"26", "28", "130", "127", "18", "94", "16
 
 type refreshMsg struct{}
 
+type drivesLoadedMsg struct {
+	drives []DashboardDrive
+	err    error
+}
+
+type drivesTickMsg struct{}
+
+type settingsDoneMsg struct {
+	done settingsMode
+	err  error
+}
+
+type DashboardDrive struct {
+	Drive     drives.Drive
+	Email     string
+	Paths     appstate.Paths
+	SyncRoot  string
+	TokenFile string
+	Config    *config.Config // nil when the settings cannot be read
+	Ignore    []string       // the user's own patterns, as stored
+	Problem   string         // why Config is nil
+}
+
+type DashboardActions struct {
+	Load         func() ([]DashboardDrive, error)
+	Save         func(driveID string, changes map[string]any) error // keys are config.Key*; also restarts the drive's sync
+	Rename       func(driveID, name string) error
+	Remove       func(driveID string) error
+	CanAutostart bool
+	Autostart    func() bool
+	SetAutostart func(enabled bool) error
+}
+
+type DashboardStart struct {
+	DriveID  string // "" = first drive
+	Settings bool   // open on the Settings page
+}
+
+type DashboardRequest int
+
+const (
+	RequestQuit DashboardRequest = iota
+	RequestAddDrive
+	RequestChangeFolders
+	RequestReconnect
+)
+
+type DashboardResult struct {
+	Request DashboardRequest
+	DriveID string // the drive shown when the dashboard closed
+}
+
 type Model struct {
 	paths                                 appstate.Paths
 	syncRoot, tokenFile                   string
@@ -62,6 +120,12 @@ type Model struct {
 	filterMode, confirmRestore, restoring bool
 	filter, message                       string
 	marks                                 map[string]bool
+	actions                               DashboardActions
+	drives                                []DashboardDrive
+	driveIndex                            int
+	preferredID                           string
+	request                               DashboardRequest
+	settings                              settingsState
 }
 
 func NewModel(paths appstate.Paths, syncRoot string, configs ...*config.Config) Model {
@@ -69,13 +133,30 @@ func NewModel(paths appstate.Paths, syncRoot string, configs ...*config.Config) 
 	if len(configs) > 0 {
 		cfg = configs[0]
 	}
-	model := Model{paths: paths, syncRoot: syncRoot, cfg: cfg, width: 100, height: 30, follow: true, marks: map[string]bool{}}
+	model := newModel()
+	model.paths, model.syncRoot, model.cfg = paths, syncRoot, cfg
 	model.refresh()
 	return model
 }
 
+func newModel() Model {
+	return Model{width: 100, height: 30, follow: true, marks: map[string]bool{}}
+}
+
 func (model Model) Init() tea.Cmd {
-	return tea.Tick(time.Second, func(time.Time) tea.Msg { return refreshMsg{} })
+	return tea.Batch(tea.Tick(time.Second, func(time.Time) tea.Msg { return refreshMsg{} }), model.loadCmd(), driveTick())
+}
+
+func (model Model) loadCmd() tea.Cmd {
+	load := model.actions.Load
+	return func() tea.Msg {
+		list, err := load()
+		return drivesLoadedMsg{drives: list, err: err}
+	}
+}
+
+func driveTick() tea.Cmd {
+	return tea.Tick(driveRefreshInterval, func(time.Time) tea.Msg { return drivesTickMsg{} })
 }
 
 func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
@@ -87,68 +168,150 @@ func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Tick(time.Second, func(time.Time) tea.Msg { return refreshMsg{} })
 	case trashRestoredMsg:
 		return model.finishRestore(message.results), nil
+	case drivesLoadedMsg:
+		return model.onDrivesLoaded(message)
+	case drivesTickMsg:
+		return model, tea.Batch(model.loadCmd(), driveTick())
+	case settingsDoneMsg:
+		return model.onSettingsDone(message), model.loadCmd()
 	case tea.KeyMsg:
-		key := message.String()
-		if model.filterMode {
-			return model.updateInput(key, message)
-		}
-		if model.confirmRestore {
-			return model.updateRestoreConfirm(key)
-		}
-		if model.page == pageTrash {
-			if updated, cmd, handled := model.updateTrashKey(key); handled {
-				return updated, cmd
-			}
-		}
-		switch key {
-		case "q", "ctrl+c":
-			return model, tea.Quit
-		case "tab", "right":
-			model.page = (model.page + 1) % len(pageNames)
-			model.scroll = 0
-		case "shift+tab", "left":
-			model.page = (model.page + len(pageNames) - 1) % len(pageNames)
-			model.scroll = 0
-		case "1", "2", "3", "4", "5", "6", "7":
-			model.page = int(key[0] - '1')
-			model.scroll = 0
-		case "up", "k":
-			model.scroll++
-			model.follow = false
-		case "down", "j":
-			if model.scroll > 0 {
-				model.scroll--
-			}
-			model.follow = false
-		case "g":
-			model.scroll = 0
-		case "G":
-			model.follow = true
-			model.scroll = 999999
-		case "p":
-			paused := !appstate.IsPaused(model.paths.PauseFile)
-			model.message = setPauseMessage(model.paths.PauseFile, paused)
-		case "s":
-			model.message = requestMessage(model.paths.SyncNowFile, "Sync requested")
-		case "d":
-			model.message = requestMessage(model.paths.DryRunFile, "Dry-run preview requested")
-		case "f":
-			model.privacy = !model.privacy
-		case "e":
-			model.errorsOnly = !model.errorsOnly
-			model.scroll = 0
-		case "/":
-			model.filterMode = true
-		case "?":
-			model.page = pageHelp
-			model.scroll = 0
-		case "esc":
-			model.filter = ""
-			model.errorsOnly = false
-		}
-		model.refresh()
+		return model.updateKey(message)
 	}
 	return model, nil
+}
+
+func (model Model) updateKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := message.String()
+	if key == "ctrl+c" {
+		return model, tea.Quit
+	}
+	if model.filterMode {
+		return model.updateInput(key, message)
+	}
+	if model.confirmRestore {
+		return model.updateRestoreConfirm(key)
+	}
+	if model.page == pageTrash {
+		if updated, cmd, handled := model.updateTrashKey(key); handled {
+			return updated, cmd
+		}
+	}
+	if model.page == pageSettings {
+		if updated, cmd, handled := model.updateSettingsKey(message); handled {
+			return updated, cmd
+		}
+	}
+	return model.updateGlobalKey(key)
+}
+
+func (model Model) updateGlobalKey(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "q":
+		return model, tea.Quit
+	case "tab", "right":
+		model.page = (model.page + 1) % len(pageNames)
+		model.scroll = 0
+	case "shift+tab", "left":
+		model.page = (model.page + len(pageNames) - 1) % len(pageNames)
+		model.scroll = 0
+	case "1", "2", "3", "4", "5", "6", "7", "8":
+		model.page = int(key[0] - '1')
+		model.scroll = 0
+	case "[":
+		model = model.switchDrive(-1)
+	case "]":
+		model = model.switchDrive(1)
+	case "up", "k":
+		model.scroll++
+		model.follow = false
+	case "down", "j":
+		if model.scroll > 0 {
+			model.scroll--
+		}
+		model.follow = false
+	case "g":
+		model.scroll = 0
+	case "G":
+		model.follow = true
+		model.scroll = 999999
+	case "p":
+		paused := !appstate.IsPaused(model.paths.PauseFile)
+		model.message = setPauseMessage(model.paths.PauseFile, paused)
+	case "s":
+		model.message = requestMessage(model.paths.SyncNowFile, "Sync requested")
+	case "d":
+		model.message = requestMessage(model.paths.DryRunFile, "Dry-run preview requested")
+	case "f":
+		model.privacy = !model.privacy
+	case "e":
+		model.errorsOnly = !model.errorsOnly
+		model.scroll = 0
+	case "/":
+		model.filterMode = true
+	case "?":
+		model.page = pageHelp
+		model.scroll = 0
+	case "esc":
+		model.filter = ""
+		model.errorsOnly = false
+	}
+	model.refresh()
+	return model, nil
+}
+
+func (model Model) onDrivesLoaded(message drivesLoadedMsg) (tea.Model, tea.Cmd) {
+	if message.err != nil {
+		model.message = "Could not read the drives: " + message.err.Error()
+		return model, nil
+	}
+	if len(message.drives) == 0 {
+		return model, tea.Quit
+	}
+	index := indexOfDrive(message.drives, model.preferredID)
+	if message.drives[index].Drive.ID != model.preferredID {
+		return model.showDrive(message.drives, index), nil
+	}
+	return model.useDrives(message.drives, index), nil
+}
+
+// showDrive drops open questions and marks, because they belong to the drive that was shown before.
+func (model Model) showDrive(list []DashboardDrive, index int) Model {
+	model = model.useDrives(list, index)
+	model.preferredID = model.shownDrive().Drive.ID
+	model.scroll, model.cursor, model.marks, model.settings = 0, 0, map[string]bool{}, settingsState{}
+	model.confirmRestore = false
+	return model
+}
+
+func indexOfDrive(list []DashboardDrive, id string) int {
+	if index := slices.IndexFunc(list, func(drive DashboardDrive) bool { return drive.Drive.ID == id }); index >= 0 {
+		return index
+	}
+	return 0
+}
+
+// useDrives shows the drive at index; the other pages read the drive it sets.
+func (model Model) useDrives(list []DashboardDrive, index int) Model {
+	model.drives, model.driveIndex = list, index
+	drive := list[index]
+	model.paths, model.syncRoot, model.cfg, model.tokenFile = drive.Paths, drive.SyncRoot, drive.Config, drive.TokenFile
+	model.refresh()
+	return model
+}
+
+func (model Model) shownDrive() DashboardDrive {
+	if len(model.drives) == 0 {
+		return DashboardDrive{}
+	}
+	return model.drives[model.driveIndex]
+}
+
+func (model Model) switchDrive(step int) Model {
+	count := len(model.drives)
+	if count < 2 {
+		return model
+	}
+	return model.showDrive(model.drives, (model.driveIndex+step+count)%count)
 }
 
 func (model Model) updateInput(key string, message tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -193,6 +356,8 @@ func (model Model) View() string {
 		out.WriteString(model.safetyView(contentWidth))
 	case pageSystem:
 		out.WriteString(model.systemView(contentWidth))
+	case pageSettings:
+		out.WriteString(model.settingsView(contentWidth))
 	case pageHelp:
 		out.WriteString(model.helpView(contentWidth))
 	}
@@ -238,6 +403,9 @@ func (model Model) header(width int) string {
 		tabLine = truncate(strings.Join(plain, "  "), width)
 	}
 	title := titleStyle.Render("gdrive-bisync") + "  " + lipgloss.NewStyle().Bold(true).Foreground(color).Render("● "+state)
+	if label := model.driveLabel(); label != "" {
+		title += "  " + truncate(label, width-lipgloss.Width(title)-2)
+	}
 	if model.status.UpdateMessage != "" {
 		notice := truncate(model.status.UpdateMessage, width-lipgloss.Width(title)-2)
 		title += "  " + lipgloss.NewStyle().Foreground(yellow).Render(notice)
@@ -341,7 +509,7 @@ func (model Model) systemView(width int) string {
 }
 
 func (model Model) helpView(width int) string {
-	text := "1-7          switch page\nTab / arrows navigate pages\nj/k           scroll\ng / G         top / follow newest\n/             filter logs and activity\ne             errors only\nf             hide or show paths\np             pause or resume daemon\ns             request sync now\nd             request dry-run preview\nspace         mark trash entry (Trash page)\na             mark all shown trash entries\nenter         restore marked trash entries (Trash page)\nEsc           clear filter or cancel\nq             close TUI (daemon keeps running)"
+	text := "1-8          switch page\n[ and ]        previous or next drive\nTab / arrows navigate pages\nj/k           scroll\ng / G         top / follow newest\n/             filter logs and activity\ne             errors only\nf             hide or show paths\np             pause or resume daemon\ns             request sync now\nd             request dry-run preview\nspace         mark trash entry (Trash page)\na             mark all shown trash entries\nenter         restore marked trash entries (Trash page)\nEsc           clear filter or cancel\nq             close TUI (daemon keeps running)"
 	return panelStyle.Width(width - 4).Render("KEYBOARD HELP\n" + text + "\n\nNo file manager is included; use your operating system file explorer.")
 }
 
@@ -352,11 +520,24 @@ func (model *Model) refresh() {
 	model.cursor = clampCursor(model.cursor, len(model.shownTrash()))
 }
 
+func (model Model) driveLabel() string {
+	switch len(model.drives) {
+	case 0:
+		return ""
+	case 1:
+		return model.shownDrive().Drive.Name
+	}
+	return fmt.Sprintf("%s (%d of %d)  [ ] switch", model.shownDrive().Drive.Name, model.driveIndex+1, len(model.drives))
+}
+
 func (model Model) footerHint() string {
 	if model.page == pageTrash {
 		return trashFooterHint
 	}
-	return "1-7 pages · tab navigate · s sync · d dry-run · p pause · f privacy · / filter · ? help · q quit"
+	if model.page == pageSettings {
+		return model.settingsFooter()
+	}
+	return "1-8 pages · tab navigate · s sync · d dry-run · p pause · f privacy · / filter · ? help · q quit"
 }
 func (model Model) displayPath(path string) string {
 	if model.privacy {
@@ -463,9 +644,17 @@ func categoryColor(category string) lipgloss.Color {
 	return categoryPalette[hash.Sum32()%uint32(len(categoryPalette))]
 }
 
-func RunTerminal(paths appstate.Paths, syncRoot, tokenFile string, cfg *config.Config) error {
-	model := NewModel(paths, syncRoot, cfg)
-	model.tokenFile = tokenFile
-	_, err := tea.NewProgram(model, tea.WithAltScreen()).Run()
-	return err
+func RunDashboard(ctx context.Context, actions DashboardActions, start DashboardStart) (DashboardResult, error) {
+	model := newModel()
+	model.actions = actions
+	model.preferredID = start.DriveID
+	if start.Settings {
+		model.page = pageSettings
+	}
+	final, err := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
+	if err != nil {
+		return DashboardResult{}, err
+	}
+	shown := final.(Model)
+	return DashboardResult{Request: shown.request, DriveID: shown.shownDrive().Drive.ID}, nil
 }
