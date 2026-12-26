@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -75,7 +76,7 @@ func TestListFilesRecursive_UsesPaginationAndSharedDriveFlags(t *testing.T) {
 		t.Fatalf("list files failed: %v", err)
 	}
 
-	expectedPaths := []string{"Folder", "Folder/Child.txt", "A.txt", "B.txt"}
+	expectedPaths := []string{"Folder", filepath.FromSlash("Folder/Child.txt"), "A.txt", "B.txt"}
 	for _, path := range expectedPaths {
 		if _, ok := files[path]; !ok {
 			t.Fatalf("expected remote path %s to be listed", path)

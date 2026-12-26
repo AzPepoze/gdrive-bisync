@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sync"
 	"time"
 
@@ -20,7 +19,9 @@ import (
 	"gdrive-bisync/internal/types"
 )
 
+// WatchLocalFiles uploads local changes soon after they happen, until ctx ends.
 func WatchLocalFiles(
+	ctx context.Context,
 	localPath string,
 	driveService api.DriveClient,
 	sharedState *SharedState,
@@ -29,20 +30,15 @@ func WatchLocalFiles(
 	isStopped func() bool,
 	onError func(error),
 ) {
-	watcher, err := fsnotify.NewWatcher()
+	watcher, err := newFolderWatcher(localPath, cfg.IgnoreRegexps)
 	if err != nil {
-		logger.Error("Failed to create watcher", "error", err)
+		logger.Error("Failed to watch the local folder", "error", err)
 		reportWatcherError(onError, err)
+	}
+	if watcher == nil {
 		return
 	}
 	defer func() { _ = watcher.Close() }()
-
-	err = watchFolders(watcher, localPath, localPath, cfg.IgnoreRegexps)
-	if err != nil {
-		logger.Error("Failed to add watch paths", "error", err)
-		reportWatcherError(onError, err)
-	}
-
 	logger.Info(fmt.Sprintf("Watching for local changes in: %s", localPath))
 
 	debounceTimers := make(map[string]*time.Timer)
@@ -51,7 +47,10 @@ func WatchLocalFiles(
 
 	for {
 		select {
-		case event, ok := <-watcher.Events:
+		case <-ctx.Done():
+			return
+
+		case event, ok := <-watcher.Events():
 			if !ok {
 				return
 			}
@@ -82,8 +81,7 @@ func WatchLocalFiles(
 			if event.Op&fsnotify.Create == fsnotify.Create {
 				info, err := os.Stat(event.Name)
 				if err == nil && info.IsDir() {
-					forgetWatches(watcher, event.Name)
-					if err := watchFolders(watcher, localPath, event.Name, cfg.IgnoreRegexps); err != nil {
+					if err := watcher.FolderAppeared(event.Name); err != nil {
 						logger.Warn("Failed to watch new directory", "path", event.Name, "error", err)
 					}
 					logger.Debug("Added watch for new directory", "path", event.Name)
@@ -104,20 +102,16 @@ func WatchLocalFiles(
 				delete(debounceTimers, relPathCopy)
 				delete(debounceOps, relPathCopy)
 				debounceMu.Unlock()
-				if isStopped != nil && isStopped() {
-					return
-				}
-				if sharedState != nil {
-					sharedState.RunMutation(func() {
-						handleWatchEvent(mergedEvent, localPath, relPathCopy, driveService, sharedState, cfg, dbStore, onError)
-					})
-				} else {
-					handleWatchEvent(mergedEvent, localPath, relPathCopy, driveService, sharedState, cfg, dbStore, onError)
-				}
+				sharedState.RunMutation(func() {
+					if ctx.Err() != nil || (isStopped != nil && isStopped()) {
+						return
+					}
+					handleWatchEvent(ctx, mergedEvent, localPath, relPathCopy, driveService, sharedState, cfg, dbStore, onError)
+				})
 			})
 			debounceMu.Unlock()
 
-		case err, ok := <-watcher.Errors:
+		case err, ok := <-watcher.Errors():
 			if !ok {
 				return
 			}
@@ -127,40 +121,9 @@ func WatchLocalFiles(
 	}
 }
 
-func watchFolders(watcher *fsnotify.Watcher, localRoot, start string, ignoreRegexps []*regexp.Regexp) error {
-	return filepath.Walk(start, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			if path != localRoot && errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		if !info.IsDir() {
-			return nil
-		}
-		relativePath, err := filepath.Rel(localRoot, path)
-		if err != nil {
-			return err
-		}
-		if shouldIgnorePath(relativePath, ignoreRegexps) {
-			return filepath.SkipDir
-		}
-		return watcher.Add(path)
-	})
-}
-
-// forgetWatches drops watches on a folder that was renamed to dir, because the old watch still reports under the old path.
-func forgetWatches(watcher *fsnotify.Watcher, dir string) {
-	for _, watched := range watcher.WatchList() {
-		if watched == dir || isDescendant(watched, dir) || !pathExists(watched) {
-			_ = watcher.Remove(watched)
-		}
-	}
-}
-
 // remoteChangedSince asks Drive for the current content, because the last sync may be a minute old.
-func remoteChangedSince(driveService api.DriveClient, remoteFile *types.DriveFile, lastSynced *types.FileMetadata) (bool, error) {
-	current, err := driveService.GetFile(context.Background(), remoteFile.ID)
+func remoteChangedSince(ctx context.Context, driveService api.DriveClient, remoteFile *types.DriveFile, lastSynced *types.FileMetadata) (bool, error) {
+	current, err := driveService.GetFile(ctx, remoteFile.ID)
 	if errors.Is(err, api.ErrFileGone) {
 		return true, nil
 	}
@@ -171,6 +134,7 @@ func remoteChangedSince(driveService api.DriveClient, remoteFile *types.DriveFil
 }
 
 func handleWatchEvent(
+	ctx context.Context,
 	event fsnotify.Event,
 	localRoot string,
 	relativePath string,
@@ -209,11 +173,11 @@ func handleWatchEvent(
 		sharedState.ReadRemoteFiles(func(remoteFiles types.DriveFileMap, metadata map[string]*types.FileMetadata) {
 			remoteFile = remoteFiles[relativePath]
 			lastSynced = metadata[relativePath]
-			held = isHeld(relativePath, nil, remoteFiles)
+			held = isHeld(relativePath, nil, remoteFiles) || isSpelledDifferently(relativePath, remoteFiles)
 			movedCopy = remoteFile == nil && isSyncedElsewhere(checksum, localRoot, metadata)
 		})
 		if held {
-			logger.Info("Skipping a path that can't be synced", "path", relativePath)
+			logger.Info("Leaving a path to the sync cycle, because it can't be uploaded directly", "path", relativePath)
 			return
 		}
 		if remoteFile != nil && remoteFile.IsDirectory {
@@ -226,7 +190,7 @@ func handleWatchEvent(
 		}
 
 		if remoteFile != nil {
-			changed, err := remoteChangedSince(driveService, remoteFile, lastSynced)
+			changed, err := remoteChangedSince(ctx, driveService, remoteFile, lastSynced)
 			if err != nil {
 				logger.Error("Failed to check the Drive file before uploading", "path", relativePath, "error", err)
 				reportWatcherError(onError, fmt.Errorf("check %s: %w", relativePath, err))
@@ -255,7 +219,7 @@ func handleWatchEvent(
 			request.FileID = remoteFile.ID
 		}
 
-		uploadedFile, uploadedFrom, err := uploadLocalFile(context.Background(), driveService, request)
+		uploadedFile, uploadedFrom, err := uploadLocalFile(ctx, driveService, request)
 		if err != nil {
 			logger.Error("Upload failed", "path", relativePath, "error", err)
 			reportWatcherError(onError, fmt.Errorf("upload %s: %w", relativePath, err))

@@ -61,6 +61,9 @@ func (s *DriveService) ListFilesRecursive(ctx context.Context, request ListFiles
 					}
 
 					entry := BuildDriveFile(filePath, file)
+					if !canStoreName(file.Name) {
+						logger.Warn("This computer can't store a file with this name, so it stays only on Drive", "path", filePath)
+					}
 
 					mu.Lock()
 					fileMap.Merge(filePath, entry)

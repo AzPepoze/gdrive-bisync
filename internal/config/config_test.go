@@ -1,7 +1,10 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -56,7 +59,7 @@ func matchesAny(expressions []*regexp.Regexp, path string) bool {
 }
 
 func TestLoadAddsLocalSafetyFilesToIgnoreSet(t *testing.T) {
-	config, err := Load()
+	config, err := Load(filepath.Join(t.TempDir(), "config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +77,42 @@ func TestLoadAddsLocalSafetyFilesToIgnoreSet(t *testing.T) {
 		if !matched {
 			t.Fatalf("expected %q to be ignored", path)
 		}
+	}
+}
+
+func TestUpdateKeepsOtherSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	original := `{"MAX_RETRIES": 7, "ignore": ["^mine$"], "SOMETHING_NEW": {"a": 1}}`
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Update(path, map[string]any{KeyPeriodicSyncIntervalMs: 5000}); err != nil {
+		t.Fatal(err)
+	}
+	config, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.PeriodicSyncIntervalMs != 5000 || config.MaxRetries != 7 || config.Ignore[0] != "^mine$" {
+		t.Fatalf("unexpected settings: %+v", config)
+	}
+	content, _ := os.ReadFile(path)
+	if !strings.Contains(string(content), "SOMETHING_NEW") || strings.Contains(string(content), "MAX_DELETIONS_PER_SYNC") {
+		t.Fatalf("only the changed key may differ, got %s", content)
+	}
+}
+
+func TestUpdateRefusesInvalidSettingsAndKeepsTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := Update(path, map[string]any{KeyMaxDeletionPercent: 10}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(path)
+	if err := Update(path, map[string]any{KeyMaxDeletionPercent: 101}); err == nil {
+		t.Fatal("expected an invalid percentage to be refused")
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Fatalf("file changed to %s", after)
 	}
 }

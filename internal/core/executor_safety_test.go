@@ -18,7 +18,7 @@ func TestExecutorReturnsRemoteDeletionFailure(t *testing.T) {
 	drive := &fakeDriveService{trashErr: driveError}
 	remoteFiles := types.DriveFileMap{"lost.txt": {ID: "remote-id", Path: "lost.txt"}}
 	executor := NewExecutor(drive, remoteFiles, map[string]*types.FileMetadata{"lost.txt": {}}, &config.Config{MaxConcurrentDownloads: 1, MaxConcurrentUploads: 1}, t.TempDir(), nil, false)
-	err := executor.ExecuteTasks([]types.SyncTask{{Action: types.ActionDeleteRemote, FilePath: "lost.txt"}})
+	err := executor.ExecuteTasks(context.Background(), []types.SyncTask{{Action: types.ActionDeleteRemote, FilePath: "lost.txt"}})
 	if !errors.Is(err, driveError) {
 		t.Fatalf("expected deletion error, got %v", err)
 	}
@@ -31,7 +31,7 @@ func TestExecutorRemoteDeleteRecordsDriveTrash(t *testing.T) {
 	root := t.TempDir()
 	remoteFiles := types.DriveFileMap{"lost.txt": {ID: "remote-id", Path: "lost.txt"}}
 	executor := NewExecutor(&fakeDriveService{}, remoteFiles, map[string]*types.FileMetadata{"lost.txt": {}}, &config.Config{MaxConcurrentDownloads: 1, MaxConcurrentUploads: 1}, root, nil, false)
-	if err := executor.ExecuteTasks([]types.SyncTask{{Action: types.ActionDeleteRemote, FilePath: "lost.txt"}}); err != nil {
+	if err := executor.ExecuteTasks(context.Background(), []types.SyncTask{{Action: types.ActionDeleteRemote, FilePath: "lost.txt"}}); err != nil {
 		t.Fatalf("remote delete failed: %v", err)
 	}
 
@@ -49,7 +49,7 @@ func TestExecutorRemoteDeleteRecordsDriveTrash(t *testing.T) {
 
 func TestExecutorRejectsUploadWhenRemoteParentIsMissing(t *testing.T) {
 	executor := NewExecutor(&fakeDriveService{}, types.DriveFileMap{}, map[string]*types.FileMetadata{}, &config.Config{RemoteFolderID: "root", MaxConcurrentDownloads: 1, MaxConcurrentUploads: 1}, t.TempDir(), nil, false)
-	err := executor.ExecuteTasks([]types.SyncTask{{Action: types.ActionUploadNew, FilePath: "missing/file.txt"}})
+	err := executor.ExecuteTasks(context.Background(), []types.SyncTask{{Action: types.ActionUploadNew, FilePath: "missing/file.txt"}})
 	if err == nil {
 		t.Fatal("expected missing remote parent to fail the task")
 	}
@@ -85,7 +85,7 @@ func TestRemoteFolderDeletionRemovesSlashAndBackslashDescendants(t *testing.T) {
 	}
 	metadata := map[string]*types.FileMetadata{"folder": {}, "folder/slash.txt": {}, `folder\backslash.txt`: {}}
 	executor := NewExecutor(drive, remoteFiles, metadata, &config.Config{MaxConcurrentDownloads: 1, MaxConcurrentUploads: 1}, t.TempDir(), nil, false)
-	if err := executor.ExecuteTasks([]types.SyncTask{{Action: types.ActionDeleteRemote, FilePath: "folder"}}); err != nil {
+	if err := executor.ExecuteTasks(context.Background(), []types.SyncTask{{Action: types.ActionDeleteRemote, FilePath: "folder"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(remoteFiles) != 0 || len(metadata) != 0 {
@@ -97,7 +97,7 @@ func TestExecutorCreatesMissingLocalFolder(t *testing.T) {
 	root := t.TempDir()
 	metadata := map[string]*types.FileMetadata{}
 	executor := NewExecutor(&fakeDriveService{}, types.DriveFileMap{}, metadata, &config.Config{MaxConcurrentDownloads: 1, MaxConcurrentUploads: 1}, root, nil, false)
-	if err := executor.ExecuteTasks([]types.SyncTask{{Action: types.ActionCreateLocalFolder, FilePath: "Yo"}}); err != nil {
+	if err := executor.ExecuteTasks(context.Background(), []types.SyncTask{{Action: types.ActionCreateLocalFolder, FilePath: "Yo"}}); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(root, "Yo"))

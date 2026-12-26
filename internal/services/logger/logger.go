@@ -36,11 +36,20 @@ var (
 )
 
 func GetLogDir() string {
-	tmpDir := "/tmp/gdrive-bisync-logs"
-	if err := os.MkdirAll(tmpDir, 0755); err == nil {
-		return tmpDir
+	directory := preferredLogDir()
+	if err := os.MkdirAll(directory, 0755); err == nil {
+		return directory
 	}
 	return "logs"
+}
+
+func preferredLogDir() string {
+	if runtime.GOOS == "windows" {
+		if cache, err := os.UserCacheDir(); err == nil {
+			return filepath.Join(cache, "gdrive-bisync", "logs")
+		}
+	}
+	return "/tmp/gdrive-bisync-logs"
 }
 
 type ConsoleHandler struct {

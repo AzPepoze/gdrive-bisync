@@ -51,3 +51,20 @@ func (lock *InstanceLock) Close() error {
 	}
 	return closeErr
 }
+
+// IsLocked reports whether another process holds the lock.
+func IsLocked(path string) bool {
+	file, err := os.OpenFile(path, os.O_RDWR, 0600)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	locked, err := tryLockFile(file)
+	if err != nil {
+		return true
+	}
+	if locked {
+		_ = unlockFile(file)
+	}
+	return !locked
+}

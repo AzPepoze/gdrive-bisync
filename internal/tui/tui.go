@@ -49,7 +49,7 @@ type refreshMsg struct{}
 
 type Model struct {
 	paths                                 appstate.Paths
-	syncRoot                              string
+	syncRoot, tokenFile                   string
 	cfg                                   *config.Config
 	status                                appstate.Status
 	statusError                           error
@@ -463,7 +463,9 @@ func categoryColor(category string) lipgloss.Color {
 	return categoryPalette[hash.Sum32()%uint32(len(categoryPalette))]
 }
 
-func RunTerminal(paths appstate.Paths, syncRoot string, cfg ...*config.Config) error {
-	_, err := tea.NewProgram(NewModel(paths, syncRoot, cfg...), tea.WithAltScreen()).Run()
+func RunTerminal(paths appstate.Paths, syncRoot, tokenFile string, cfg *config.Config) error {
+	model := NewModel(paths, syncRoot, cfg)
+	model.tokenFile = tokenFile
+	_, err := tea.NewProgram(model, tea.WithAltScreen()).Run()
 	return err
 }

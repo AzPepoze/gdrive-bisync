@@ -177,7 +177,7 @@ func seedLocalMetadata(t *testing.T, root string, metadata map[string]*types.Fil
 		if err != nil {
 			t.Fatalf("failed to hash %s: %v", relativePath, err)
 		}
-		metadata[relativePath] = &types.FileMetadata{
+		metadata[filepath.FromSlash(relativePath)] = &types.FileMetadata{
 			LocalMD5Checksum: md5Checksum,
 			LocalModTime:     info.ModTime(),
 			LocalSize:        info.Size(),
@@ -199,9 +199,10 @@ func assertPathMissing(t *testing.T, root, relativePath string) {
 	}
 }
 
+// assertRemoteHasPath takes a slash-separated path; remoteFiles is keyed by native separators.
 func assertRemoteHasPath(t *testing.T, remoteFiles types.DriveFileMap, relativePath string, isDir bool) {
 	t.Helper()
-	file, ok := remoteFiles[relativePath]
+	file, ok := remoteFiles[filepath.FromSlash(relativePath)]
 	if !ok {
 		t.Fatalf("expected remote path %s to exist", relativePath)
 	}
@@ -210,9 +211,10 @@ func assertRemoteHasPath(t *testing.T, remoteFiles types.DriveFileMap, relativeP
 	}
 }
 
+// assertRemoteMissingPath takes a slash-separated path; remoteFiles is keyed by native separators.
 func assertRemoteMissingPath(t *testing.T, remoteFiles types.DriveFileMap, relativePath string) {
 	t.Helper()
-	if _, ok := remoteFiles[relativePath]; ok {
+	if _, ok := remoteFiles[filepath.FromSlash(relativePath)]; ok {
 		t.Fatalf("expected remote path %s to be absent", relativePath)
 	}
 }
@@ -226,24 +228,24 @@ func TestSync_LocalRestructureWithDeletedSiblingNote_ConvergesToLocalShape(t *te
 	metadata := map[string]*types.FileMetadata{}
 	seedLocalMetadata(t, root, metadata, "Server/IP.md", "Server/Admin.md", "Server/SSH.md")
 	metadata["Account"] = &types.FileMetadata{}
-	metadata["Account/IP.md"] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
-	metadata["Account/Admin.md"] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
-	metadata["Account/SSH.md"] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
+	metadata[filepath.FromSlash("Account/IP.md")] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
+	metadata[filepath.FromSlash("Account/Admin.md")] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
+	metadata[filepath.FromSlash("Account/SSH.md")] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
 	metadata["Server.md"] = &types.FileMetadata{RemoteMD5Checksum: "old", LocalMD5Checksum: "old"}
 
 	remoteFiles := types.DriveFileMap{
-		"Account":          {ID: "dir-account", Path: "Account", Name: "Account", IsDirectory: true},
-		"Account/IP.md":    {ID: "old-ip", Path: "Account/IP.md", Name: "IP.md", MD5Checksum: "old"},
-		"Account/Admin.md": {ID: "old-admin", Path: "Account/Admin.md", Name: "Admin.md", MD5Checksum: "old"},
-		"Account/SSH.md":   {ID: "old-ssh", Path: "Account/SSH.md", Name: "SSH.md", MD5Checksum: "old"},
-		"Server.md":        {ID: "old-server-note", Path: "Server.md", Name: "Server.md", MD5Checksum: "old"},
+		"Account":                              {ID: "dir-account", Path: "Account", Name: "Account", IsDirectory: true},
+		filepath.FromSlash("Account/IP.md"):    {ID: "old-ip", Path: filepath.FromSlash("Account/IP.md"), Name: "IP.md", MD5Checksum: "old"},
+		filepath.FromSlash("Account/Admin.md"): {ID: "old-admin", Path: filepath.FromSlash("Account/Admin.md"), Name: "Admin.md", MD5Checksum: "old"},
+		filepath.FromSlash("Account/SSH.md"):   {ID: "old-ssh", Path: filepath.FromSlash("Account/SSH.md"), Name: "SSH.md", MD5Checksum: "old"},
+		"Server.md":                            {ID: "old-server-note", Path: "Server.md", Name: "Server.md", MD5Checksum: "old"},
 	}
 
 	fakeDrive := &fakeDriveService{newPageToken: "next-token"}
 	cfg := testConfig(root)
 	pageToken := "current-token"
 
-	if err := Sync(fakeDrive, remoteFiles, metadata, cfg, &pageToken, nil, nil, SyncOptions{}); err != nil {
+	if err := Sync(context.Background(), fakeDrive, remoteFiles, metadata, cfg, &pageToken, nil, nil, SyncOptions{}); err != nil {
 		t.Fatalf("sync failed: %v", err)
 	}
 
@@ -286,7 +288,7 @@ func TestSync_RemoteFileReplacedByLocalFolder_RecreatesFolderAndUploadsChildren(
 	cfg := testConfig(root)
 	pageToken := "token-1"
 
-	if err := Sync(fakeDrive, remoteFiles, metadata, cfg, &pageToken, nil, nil, SyncOptions{}); err != nil {
+	if err := Sync(context.Background(), fakeDrive, remoteFiles, metadata, cfg, &pageToken, nil, nil, SyncOptions{}); err != nil {
 		t.Fatalf("sync failed: %v", err)
 	}
 
@@ -310,15 +312,15 @@ func TestSync_RemoteFolderReplacedByLocalFile_RemovesChildrenAndUploadsFile(t *t
 	writeTestFile(t, root, "Notes", "single note")
 
 	remoteFiles := types.DriveFileMap{
-		"Notes":        {ID: "remote-notes-folder", Path: "Notes", Name: "Notes", IsDirectory: true},
-		"Notes/Old.md": {ID: "remote-old-child", Path: "Notes/Old.md", Name: "Old.md", MD5Checksum: "old"},
+		"Notes":                            {ID: "remote-notes-folder", Path: "Notes", Name: "Notes", IsDirectory: true},
+		filepath.FromSlash("Notes/Old.md"): {ID: "remote-old-child", Path: filepath.FromSlash("Notes/Old.md"), Name: "Old.md", MD5Checksum: "old"},
 	}
 	metadata := map[string]*types.FileMetadata{}
 	fakeDrive := &fakeDriveService{newPageToken: "token-2"}
 	cfg := testConfig(root)
 	pageToken := "token-1"
 
-	if err := Sync(fakeDrive, remoteFiles, metadata, cfg, &pageToken, nil, nil, SyncOptions{}); err != nil {
+	if err := Sync(context.Background(), fakeDrive, remoteFiles, metadata, cfg, &pageToken, nil, nil, SyncOptions{}); err != nil {
 		t.Fatalf("sync failed: %v", err)
 	}
 

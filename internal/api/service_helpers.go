@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -88,13 +89,13 @@ func BuildDriveFile(path string, file *drive.File) *types.DriveFile {
 		ModifiedTime: parseDriveModifiedTime(file.ModifiedTime),
 		MD5Checksum:  file.Md5Checksum,
 		IsDirectory:  isDirectory,
-		Unsyncable:   isGoogleDocument || strings.Contains(file.Name, "/"),
+		Unsyncable:   isGoogleDocument || !canStoreName(file.Name),
 	}
 }
 
 // IsUsableName rejects Drive names that would point outside their own folder.
 func IsUsableName(name string) bool {
-	for _, component := range strings.Split(name, "/") {
+	for _, component := range strings.Split(filepath.ToSlash(name), "/") {
 		if component == "" || component == "." || component == ".." {
 			return false
 		}

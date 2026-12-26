@@ -16,7 +16,9 @@ import (
 	"gdrive-bisync/internal/utils"
 )
 
+// Sync runs one cycle. When ctx ends it stops after the files in progress and saves what is done.
 func Sync(
+	ctx context.Context,
 	driveService api.DriveClient,
 	remoteFiles types.DriveFileMap,
 	metadata map[string]*types.FileMetadata,
@@ -29,7 +31,6 @@ func Sync(
 	if pageToken == nil {
 		return fmt.Errorf("page token pointer is required")
 	}
-	ctx := context.Background()
 	if options.DryRun {
 		remoteFiles = cloneRemoteFiles(remoteFiles)
 		metadata = cloneMetadata(metadata)
@@ -53,6 +54,8 @@ func Sync(
 	if options.OnInventory != nil {
 		options.OnInventory(len(localFiles), len(remoteFiles))
 	}
+
+	useOneSpelling(localFiles, remoteFiles, metadata)
 
 	moves := newMoveRun(ctx, driveService, cfg, resolvedLocalPath, localFiles, remoteFiles, metadata, options.DryRun)
 	moves.applyRemoteMoves(remotePathsBeforeRefresh)
@@ -94,7 +97,7 @@ func Sync(
 	if folderErr == nil || !api.IsConnectionError(folderErr) {
 		executor := NewExecutor(driveService, remoteFiles, metadata, cfg, resolvedLocalPath, sharedState, options.DryRun)
 		executor.SetTaskCompleteCallback(options.OnTaskComplete)
-		tasksErr = executor.ExecuteTasks(tasks)
+		tasksErr = executor.ExecuteTasks(ctx, tasks)
 	}
 
 	if trashesDuplicate && !options.DryRun {

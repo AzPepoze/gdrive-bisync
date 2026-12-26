@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 
 	"gdrive-bisync/internal/config"
@@ -93,14 +95,15 @@ func TestValidateDeletionSafetyDoesNotPairEmptyChecksum(t *testing.T) {
 }
 
 func TestCollapseLocalDeletionSubtreesKeepsParentAsSingleRestoreUnit(t *testing.T) {
+	child := filepath.FromSlash("folder/file.txt")
 	tasks := []types.SyncTask{
-		{Action: types.ActionDeleteLocal, FilePath: "folder/file.txt"},
+		{Action: types.ActionDeleteLocal, FilePath: child},
 		{Action: types.ActionDeleteLocal, FilePath: "folder"},
 		{Action: types.ActionUploadNew, FilePath: "other.txt"},
 	}
 	localFiles := types.LocalFileMap{
-		"folder":          {Path: "folder", IsDirectory: true},
-		"folder/file.txt": {Path: "folder/file.txt"},
+		"folder": {Path: "folder", IsDirectory: true},
+		child:    {Path: child},
 	}
 	collapsed := collapseLocalDeletionSubtrees(tasks, localFiles)
 	if len(collapsed) != 2 || collapsed[0].FilePath != "folder" || collapsed[1].FilePath != "other.txt" {
@@ -130,7 +133,7 @@ func TestRemoteDescendantUsesDriveSeparatorsOnEveryPlatform(t *testing.T) {
 }
 
 func TestSyncRejectsNilPageToken(t *testing.T) {
-	if err := Sync(nil, nil, nil, &config.Config{}, nil, nil, nil, SyncOptions{}); err == nil {
+	if err := Sync(context.Background(), nil, nil, nil, &config.Config{}, nil, nil, nil, SyncOptions{}); err == nil {
 		t.Fatal("expected nil page token to be rejected")
 	}
 }

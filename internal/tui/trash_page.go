@@ -170,24 +170,20 @@ func markLabel(marked bool) string {
 	return "[ ]"
 }
 
-func driveUntrasher(entries []utils.TrashEntry) utils.DriveUntrasher {
+func driveUntrasher(tokenFile string, entries []utils.TrashEntry) utils.DriveUntrasher {
 	if countDrive(entries) == 0 {
 		return nil
 	}
-	httpClient, err := api.Authorize(context.Background())
-	if err != nil {
-		return nil
-	}
-	service, err := api.NewDriveService(httpClient)
+	service, err := api.Connect(context.Background(), tokenFile)
 	if err != nil {
 		return nil
 	}
 	return service
 }
 
-func restoreCmd(syncRoot string, entries []utils.TrashEntry) tea.Cmd {
+func restoreCmd(syncRoot, tokenFile string, entries []utils.TrashEntry) tea.Cmd {
 	return func() tea.Msg {
-		drive := driveUntrasher(entries)
+		drive := driveUntrasher(tokenFile, entries)
 		results := utils.RestoreEntries(context.Background(), syncRoot, entries, drive)
 		return trashRestoredMsg{results: results}
 	}
@@ -251,7 +247,7 @@ func (model Model) startRestore() (Model, tea.Cmd) {
 	}
 	model.restoring = true
 	model.message = fmt.Sprintf("Restoring %d…", len(selected))
-	return model, restoreCmd(model.syncRoot, selected)
+	return model, restoreCmd(model.syncRoot, model.tokenFile, selected)
 }
 
 func (model Model) finishRestore(results []utils.RestoreResult) Model {

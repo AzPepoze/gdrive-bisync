@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -60,7 +59,7 @@ func NewExecutor(
 	}
 }
 
-func (executor *Executor) ExecuteTasks(tasks []types.SyncTask) error {
+func (executor *Executor) ExecuteTasks(parent context.Context, tasks []types.SyncTask) error {
 	if len(tasks) == 0 {
 		logger.Info("All files are up to date.")
 		return nil
@@ -74,7 +73,7 @@ func (executor *Executor) ExecuteTasks(tasks []types.SyncTask) error {
 		return nil
 	}
 
-	ctx, abort := context.WithCancel(context.Background())
+	ctx, abort := context.WithCancel(parent)
 	defer abort()
 	var group errgroup.Group
 	failures := &taskFailures{}
@@ -144,26 +143,26 @@ func (executor *Executor) ExecuteTasks(tasks []types.SyncTask) error {
 	}
 
 	_ = group.Wait()
-	if err := failures.summary(len(tasks)); err != nil {
+	if err := errors.Join(failures.summary(len(tasks)), parent.Err()); err != nil {
 		if len(deletionTasks) > 0 {
 			logger.Warn("Some transfers failed, deletions wait for the next sync", "deletions", len(deletionTasks))
 		}
 		return err
 	}
 	for _, deletion := range deletionTasks {
-		finish(deletion.task, executor.deleteItem(deletion.task, deletion.index, len(tasks)))
 		if ctx.Err() != nil {
 			break
 		}
+		finish(deletion.task, executor.deleteItem(ctx, deletion.task, deletion.index, len(tasks)))
 	}
-	return failures.summary(len(tasks))
+	return errors.Join(failures.summary(len(tasks)), parent.Err())
 }
 
-func (executor *Executor) deleteItem(task types.SyncTask, index, total int) error {
+func (executor *Executor) deleteItem(ctx context.Context, task types.SyncTask, index, total int) error {
 	if task.Action == types.ActionDeleteLocal {
 		return executor.handleDeleteLocal(task, index, total)
 	}
-	return executor.handleDeleteRemote(task, index, total)
+	return executor.handleDeleteRemote(ctx, task, index, total)
 }
 
 type taskFailures struct {
@@ -394,14 +393,14 @@ func (executor *Executor) handleDeleteLocal(task types.SyncTask, index, total in
 	return nil
 }
 
-func (executor *Executor) handleDeleteRemote(task types.SyncTask, index, total int) error {
+func (executor *Executor) handleDeleteRemote(ctx context.Context, task types.SyncTask, index, total int) error {
 	logger.Info(fmt.Sprintf("[%d/%d] %s: %s", index, total, task.Action.String(), task.FilePath))
 	executor.metaMu.Lock()
 	remoteFile := executor.remoteFiles[task.FilePath]
 	executor.metaMu.Unlock()
 
 	if remoteFile != nil && remoteFile.ID != "" {
-		if err := trashRemoteAndRecord(context.Background(), executor.driveService, executor.localPath, task.FilePath, remoteFile); err != nil {
+		if err := trashRemoteAndRecord(ctx, executor.driveService, executor.localPath, task.FilePath, remoteFile); err != nil {
 			logger.Error("Failed to trash remote file", "path", task.FilePath, "error", err)
 			return fmt.Errorf("trash remote file %s: %w", task.FilePath, err)
 		}
@@ -448,11 +447,8 @@ func waitForRetry(ctx context.Context, delay time.Duration) error {
 }
 
 func localPathWithinRoot(root, relativePath string) (string, error) {
-	if filepath.IsAbs(relativePath) {
-		return "", fmt.Errorf("unsafe absolute sync path %q", relativePath)
-	}
 	cleaned := filepath.Clean(relativePath)
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+	if cleaned == "." || !filepath.IsLocal(cleaned) {
 		return "", fmt.Errorf("unsafe sync path %q", relativePath)
 	}
 	return filepath.Join(root, cleaned), nil

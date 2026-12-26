@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -47,10 +49,27 @@ type memoryDrive struct {
 	failMoves   map[string]error
 	moveCalls   []string
 	fullScans   int
+	clockMu     sync.Mutex
+	lastStamp   time.Time
 }
 
 func newMemoryDrive() *memoryDrive {
 	return &memoryDrive{files: map[string]*memoryFile{}, failUploads: map[string]error{}, failMoves: map[string]error{}}
+}
+
+// stamp returns the modification time for a change. The wall clock can return the
+// same value for quick successive calls (Windows has a coarse clock), and Drive
+// breaks ties between duplicates by modification time, so every stamp is forced
+// to be strictly later than the previous one.
+func (d *memoryDrive) stamp() time.Time {
+	d.clockMu.Lock()
+	defer d.clockMu.Unlock()
+	now := time.Now()
+	if !now.After(d.lastStamp) {
+		now = d.lastStamp.Add(time.Microsecond)
+	}
+	d.lastStamp = now
+	return now
 }
 
 func (d *memoryDrive) add(parent, name, content, mime string) string {
@@ -59,14 +78,14 @@ func (d *memoryDrive) add(parent, name, content, mime string) string {
 	}
 	d.nextID++
 	id := fmt.Sprintf("id-%d", d.nextID)
-	d.files[id] = &memoryFile{id: id, name: name, parent: parent, content: content, mime: mime, modified: time.Now()}
+	d.files[id] = &memoryFile{id: id, name: name, parent: parent, content: content, mime: mime, modified: d.stamp()}
 	d.changes = append(d.changes, id)
 	return id
 }
 
 func (d *memoryDrive) edit(id string, update func(*memoryFile)) {
 	update(d.files[id])
-	d.files[id].modified = time.Now()
+	d.files[id].modified = d.stamp()
 	d.changes = append(d.changes, id)
 }
 
@@ -281,7 +300,7 @@ func newSyncBench(t *testing.T) *syncBench {
 }
 
 func (b *syncBench) trySync() error {
-	return Sync(b.drive, b.remote, b.metadata, b.cfg, &b.token, nil, nil, SyncOptions{})
+	return Sync(context.Background(), b.drive, b.remote, b.metadata, b.cfg, &b.token, nil, nil, SyncOptions{})
 }
 
 func (b *syncBench) sync() {
@@ -310,6 +329,22 @@ func (b *syncBench) assertDrive(path, want string) {
 	if !exists || content != want {
 		b.t.Fatalf("drive %s = %q (exists %v), want %q; drive has %v", path, content, exists, want, b.drive.paths())
 	}
+}
+
+// remoteEntry returns the remote entry for a slash-separated path, or nil. The remote
+// map is keyed by native separators, so the path is converted first.
+func (b *syncBench) remoteEntry(slashPath string) *types.DriveFile {
+	return b.remote[filepath.FromSlash(slashPath)]
+}
+
+// remoteID returns the ID of a remote entry that must exist.
+func (b *syncBench) remoteID(slashPath string) string {
+	b.t.Helper()
+	entry := b.remoteEntry(slashPath)
+	if entry == nil {
+		b.t.Fatalf("no remote entry for %s; remote has %v", slashPath, b.remote)
+	}
+	return entry.ID
 }
 
 func (b *syncBench) assertNotOnDrive(path string) {
@@ -522,8 +557,8 @@ func TestSyncTakesDriveFileThatReplacedUnchangedNestedFolder(t *testing.T) {
 	b.write("a/b/c/deep.txt", "deep")
 	b.sync()
 	b.write("elsewhere.txt", "unrelated")
-	parent := b.remote["a"].ID
-	b.drive.edit(b.remote["a/b"].ID, func(file *memoryFile) { file.trashed = true })
+	parent := b.remoteID("a")
+	b.drive.edit(b.remoteID("a/b"), func(file *memoryFile) { file.trashed = true })
 	b.drive.add(parent, "b", "now a file", "text/plain")
 	b.sync()
 	b.assertLocal("a/b", "now a file")
@@ -593,6 +628,18 @@ func TestSyncMovedFolderDoesNotHitTheDeletionLimit(t *testing.T) {
 	b.assertNotOnDrive("Big/4.txt")
 }
 
+// linkFolder falls back to a junction, because Windows allows symlinks only with extra rights.
+func linkFolder(t *testing.T, target, link string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if err != nil && runtime.GOOS == "windows" {
+		err = exec.Command("cmd", "/c", "mklink", "/J", link, target).Run()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSyncLeavesDriveFolderAloneWhenLocalFolderBecomesSymlink(t *testing.T) {
 	b := newSyncBench(t)
 	b.write("Photos/one.jpg", "one")
@@ -601,9 +648,7 @@ func TestSyncLeavesDriveFolderAloneWhenLocalFolderBecomesSymlink(t *testing.T) {
 	if err := os.Rename(filepath.Join(b.root, "Photos"), outside); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(b.root, "Photos")); err != nil {
-		t.Fatal(err)
-	}
+	linkFolder(t, outside, filepath.Join(b.root, "Photos"))
 	b.sync()
 	b.assertDrive("Photos/one.jpg", "one")
 }
@@ -612,7 +657,7 @@ func TestSyncDryRunChangesNothing(t *testing.T) {
 	b := newSyncBench(t)
 	b.write("local.txt", "local")
 	b.drive.add(memoryRootID, "remote.txt", "remote", "text/plain")
-	if err := Sync(b.drive, b.remote, b.metadata, b.cfg, &b.token, nil, nil, SyncOptions{DryRun: true}); err != nil {
+	if err := Sync(context.Background(), b.drive, b.remote, b.metadata, b.cfg, &b.token, nil, nil, SyncOptions{DryRun: true}); err != nil {
 		t.Fatal(err)
 	}
 	b.assertNotOnDrive("local.txt")

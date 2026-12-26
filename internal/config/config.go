@@ -2,10 +2,11 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
+	"slices"
 
 	"gdrive-bisync/internal/services/logger"
 )
@@ -69,66 +70,71 @@ type Config struct {
 	IgnoreRegexps          []*regexp.Regexp
 }
 
-func GetConfigDir() string {
-	home, err := os.UserHomeDir()
-	if err == nil {
-		userPath := filepath.Join(home, ".config", "gdrive-bisync", "config")
-		if info, err := os.Stat(userPath); err == nil && info.IsDir() {
-			return userPath
+// Load reads the settings file. A missing file means default settings.
+func Load(path string) (*Config, error) {
+	config := DefaultConfig
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		logger.Warn("Config file not found. Using default settings.", "path", path)
+	case err != nil:
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	default:
+		if err := json.Unmarshal(data, &config); err != nil {
+			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
 	}
-	return "config"
+	return finish(config)
 }
 
-func Load() (*Config, error) {
-	config := DefaultConfig
-	path := filepath.Join(GetConfigDir(), "config.json")
+// WithFolders returns a copy of the settings for another pair of folders.
+func (config Config) WithFolders(localPath, remoteFolderID string) *Config {
+	config.LocalSyncPath = localPath
+	config.RemoteFolderID = remoteFolderID
+	return &config
+}
 
-	data, err := os.ReadFile(path)
-	if err != nil {
-		logger.Warn("Config file not found or error reading it. Using default settings.", "path", path, "error", err)
-	} else {
-		if err := json.Unmarshal(data, &config); err != nil {
-			logger.Error("Error parsing config file", "path", path, "error", err)
-			return &config, err
+// NewForFolders returns default settings for a pair of folders.
+func NewForFolders(localPath, remoteFolderID string) (*Config, error) {
+	return finish(*DefaultConfig.WithFolders(localPath, remoteFolderID))
+}
+
+func finish(config Config) (*Config, error) {
+	if err := config.Validate(); err != nil {
+		return nil, err
+	}
+	config.Ignore = append(slices.Clone(config.Ignore), config.ownFilePatterns()...)
+	config.IgnoreRegexps = compilePatterns(config.Ignore)
+	return &config, nil
+}
+
+// ownFilePatterns match the files that this program keeps inside the synced folder.
+func (config Config) ownFilePatterns() []string {
+	patterns := make([]string, 0, 6)
+	for _, name := range []string{config.DBFileName, config.MetadataFileName, config.StateFileName} {
+		if name != "" {
+			patterns = append(patterns, "^"+regexp.QuoteMeta(name)+"$")
 		}
 	}
+	return append(patterns,
+		`(^|.*[\\/])\.trash([\\/].*|$)`,
+		`(^|.*[\\/])\.gdrive-bisync-backups([\\/].*|$)`,
+		`(^|.*[\\/])\.gdrive-download-.*\.partial$`,
+	)
+}
 
-	if config.DBFileName != "" {
-		escaped := regexp.QuoteMeta(config.DBFileName)
-		config.Ignore = append(config.Ignore, "^"+escaped+"$")
-	}
-	if config.MetadataFileName != "" {
-		escaped := regexp.QuoteMeta(config.MetadataFileName)
-		config.Ignore = append(config.Ignore, "^"+escaped+"$")
-	}
-	if config.StateFileName != "" {
-		escaped := regexp.QuoteMeta(config.StateFileName)
-		config.Ignore = append(config.Ignore, "^"+escaped+"$")
-	}
-
-	config.Ignore = append(config.Ignore, `(^|.*[\\/])\.trash([\\/].*|$)`)
-	config.Ignore = append(config.Ignore, `(^|.*[\\/])\.gdrive-bisync-backups([\\/].*|$)`)
-	config.Ignore = append(config.Ignore, `(^|.*[\\/])\.gdrive-download-.*\.partial$`)
-
-	logger.Info("Final Ignore Patterns", "count", len(config.Ignore), "list", config.Ignore)
-
-	config.IgnoreRegexps = make([]*regexp.Regexp, 0, len(config.Ignore))
-	for _, pattern := range config.Ignore {
-		re, err := regexp.Compile(pattern)
+func compilePatterns(patterns []string) []*regexp.Regexp {
+	compiled := make([]*regexp.Regexp, 0, len(patterns))
+	for _, pattern := range patterns {
+		expression, err := regexp.Compile(pattern)
 		if err != nil {
 			logger.Warn("Invalid ignore pattern", "pattern", pattern, "error", err)
 			continue
 		}
-		config.IgnoreRegexps = append(config.IgnoreRegexps, re)
+		compiled = append(compiled, expression)
 	}
-	if err := config.Validate(); err != nil {
-		return &config, err
-	}
-
-	return &config, nil
+	return compiled
 }
-
 func (config Config) Validate() error {
 	if config.WatchDebounceDelay < 0 {
 		return fmt.Errorf("WATCH_DEBOUNCE_DELAY must not be negative")

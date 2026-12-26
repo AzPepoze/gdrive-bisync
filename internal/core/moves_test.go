@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/fsnotify/fsnotify"
 
@@ -63,7 +62,7 @@ func (b *syncBench) assertDriveCount(want int) {
 }
 
 func (b *syncBench) syncWith(options SyncOptions) error {
-	return Sync(b.drive, b.remote, b.metadata, b.cfg, &b.token, nil, nil, options)
+	return Sync(context.Background(), b.drive, b.remote, b.metadata, b.cfg, &b.token, nil, nil, options)
 }
 
 // ============================
@@ -494,7 +493,7 @@ func TestWatcherLeavesMovedFileToSyncCycle(t *testing.T) {
 	sharedState := NewSharedState(types.DriveFileMap{}, metadata, "")
 	cfg := &config.Config{RemoteFolderID: "root", IgnoreRegexps: []*regexp.Regexp{}}
 
-	handleWatchEvent(fsnotify.Event{Name: filepath.Join(root, "new.txt"), Op: fsnotify.Create}, root, "new.txt", fakeDrive, sharedState, cfg, nil, nil)
+	handleWatchEvent(context.Background(), fsnotify.Event{Name: filepath.Join(root, "new.txt"), Op: fsnotify.Create}, root, "new.txt", fakeDrive, sharedState, cfg, nil, nil)
 
 	if len(fakeDrive.uploadCalls) != 0 {
 		t.Fatalf("expected no upload for a moved file, got %#v", fakeDrive.uploadCalls)
@@ -512,56 +511,10 @@ func TestWatcherLeavesSyncedContentToSyncCycle(t *testing.T) {
 	sharedState := NewSharedState(remoteFiles, metadata, "")
 	cfg := &config.Config{RemoteFolderID: "root", IgnoreRegexps: []*regexp.Regexp{}}
 
-	handleWatchEvent(fsnotify.Event{Name: filepath.Join(root, "a.txt"), Op: fsnotify.Write}, root, "a.txt", fakeDrive, sharedState, cfg, nil, nil)
+	handleWatchEvent(context.Background(), fsnotify.Event{Name: filepath.Join(root, "a.txt"), Op: fsnotify.Write}, root, "a.txt", fakeDrive, sharedState, cfg, nil, nil)
 
 	if len(fakeDrive.uploadCalls) != 0 {
 		t.Fatalf("expected no upload for synced content, got %#v", fakeDrive.uploadCalls)
-	}
-}
-
-func TestForgetWatchesReportsEventsUnderNewName(t *testing.T) {
-	root := t.TempDir()
-	writeTestFile(t, root, "A/sub/keep.txt", "keep")
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		t.Fatalf("failed to create watcher: %v", err)
-	}
-	defer func() { _ = watcher.Close() }()
-	if err := watchFolders(watcher, root, root, nil); err != nil {
-		t.Fatalf("failed to watch: %v", err)
-	}
-
-	if err := os.Rename(filepath.Join(root, "A"), filepath.Join(root, "B")); err != nil {
-		t.Fatalf("rename failed: %v", err)
-	}
-	forgetWatches(watcher, filepath.Join(root, "B"))
-	if err := watchFolders(watcher, root, filepath.Join(root, "B"), nil); err != nil {
-		t.Fatalf("failed to watch renamed folder: %v", err)
-	}
-	collectEvents(watcher, 300*time.Millisecond)
-	writeTestFile(t, root, "B/sub/new.txt", "new")
-
-	seen := collectEvents(watcher, 500*time.Millisecond)
-	if !seen[filepath.Join(root, "B", "sub", "new.txt")] {
-		t.Fatalf("no event under the new name, got %v", seen)
-	}
-	for name := range seen {
-		if strings.HasPrefix(name, filepath.Join(root, "A")) {
-			t.Fatalf("event reported under the old name: %s", name)
-		}
-	}
-}
-
-func collectEvents(watcher *fsnotify.Watcher, wait time.Duration) map[string]bool {
-	seen := make(map[string]bool)
-	deadline := time.After(wait)
-	for {
-		select {
-		case event := <-watcher.Events:
-			seen[event.Name] = true
-		case <-deadline:
-			return seen
-		}
 	}
 }
 
@@ -569,47 +522,27 @@ func collectEvents(watcher *fsnotify.Watcher, wait time.Duration) map[string]boo
 // Failed local renames
 // ============================
 
-func setDirWritable(t *testing.T, root, relativePath string, writable bool) {
-	t.Helper()
-	mode := os.FileMode(0555)
-	if writable {
-		mode = 0755
-	}
-	if err := os.Chmod(filepath.Join(root, relativePath), mode); err != nil {
-		t.Fatalf("failed to chmod %s: %v", relativePath, err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, relativePath), 0755) })
-}
-
-func skipWhenRoot(t *testing.T) {
-	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("permissions do not block root")
-	}
-}
-
 func TestFailedLocalRenameIsRetriedOnNextSyncFile(t *testing.T) {
-	skipWhenRoot(t)
 	b := newSyncBench(t)
 	b.write("a.txt", "hello")
 	b.write("ro/keep.txt", "keep")
 	b.sync()
 	idA, roID := b.driveID("a.txt"), b.driveID("ro")
 
-	setDirWritable(t, b.root, "ro", false)
+	release := blockRename(t, b.root, "a.txt", "ro")
 	b.drive.edit(idA, func(file *memoryFile) { file.parent = roID })
 	if err := b.trySync(); err == nil {
 		t.Fatal("expected the failed rename to be reported")
 	}
 	b.assertLocal("a.txt", "hello")
-	if remote := b.remote["a.txt"]; remote == nil || remote.ID != idA || b.remote["ro/a.txt"] != nil {
+	if remote := b.remoteEntry("a.txt"); remote == nil || remote.ID != idA || b.remoteEntry("ro/a.txt") != nil {
 		t.Fatalf("saved state should keep a.txt under its old path, got %v", b.remote)
 	}
 	if b.token != "" {
 		t.Fatalf("page token = %q, want empty so the next sync scans Drive in full", b.token)
 	}
 
-	setDirWritable(t, b.root, "ro", true)
+	release()
 	b.sync()
 
 	b.assertLocal("ro/a.txt", "hello")
@@ -622,30 +555,29 @@ func TestFailedLocalRenameIsRetriedOnNextSyncFile(t *testing.T) {
 }
 
 func TestFailedLocalRenameIsRetriedOnNextSyncFolder(t *testing.T) {
-	skipWhenRoot(t)
 	b := newSyncBench(t)
 	b.write("Project/a.txt", "one")
 	b.write("ro/keep.txt", "keep")
 	b.sync()
 	projectID, roID := b.driveID("Project"), b.driveID("ro")
 
-	setDirWritable(t, b.root, "ro", false)
+	release := blockRename(t, b.root, "Project", "ro")
 	b.drive.edit(projectID, func(file *memoryFile) { file.parent = roID })
 	if err := b.trySync(); err == nil {
 		t.Fatal("expected the failed rename to be reported")
 	}
 	b.assertLocal("Project/a.txt", "one")
-	if b.remote["Project"] == nil || b.remote["Project/a.txt"] == nil || b.remote["ro/Project"] != nil || b.remote["ro/Project/a.txt"] != nil {
+	if b.remoteEntry("Project") == nil || b.remoteEntry("Project/a.txt") == nil || b.remoteEntry("ro/Project") != nil || b.remoteEntry("ro/Project/a.txt") != nil {
 		t.Fatalf("saved state should keep the folder and its child under the old paths, got %v", b.remote)
 	}
-	if b.remote["Project/a.txt"].Path != "Project/a.txt" {
-		t.Fatalf("child Path = %q, want Project/a.txt", b.remote["Project/a.txt"].Path)
+	if b.remoteEntry("Project/a.txt").Path != filepath.FromSlash("Project/a.txt") {
+		t.Fatalf("child Path = %q, want Project/a.txt", b.remoteEntry("Project/a.txt").Path)
 	}
 	if b.token != "" {
 		t.Fatalf("page token = %q, want empty so the next sync scans Drive in full", b.token)
 	}
 
-	setDirWritable(t, b.root, "ro", true)
+	release()
 	b.sync()
 
 	b.assertLocal("ro/Project/a.txt", "one")

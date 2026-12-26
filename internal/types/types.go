@@ -11,6 +11,9 @@ type DriveFile struct {
 	IsDirectory  bool
 	Unsyncable   bool
 	HasDuplicate bool
+	// CaseConflict marks an item whose path differs from another one only in upper and lower case.
+	// A computer that ignores case can store only one of them. Each sync decides this again.
+	CaseConflict bool
 }
 
 type DriveFileMap map[string]*DriveFile

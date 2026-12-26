@@ -1,6 +1,7 @@
 package core
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -54,15 +55,16 @@ func TestDetermineTaskAction_WhenFileIsNotUnderNewRemoteFolder_KeepsDeleteLocal(
 }
 
 func TestRemoveRemotePathAndMetadata_WhenPathIsDirectory_RemovesChildren(t *testing.T) {
+	child := filepath.FromSlash("Server/IP.md")
 	remoteFiles := types.DriveFileMap{
-		"Server":       {Path: "Server", IsDirectory: true},
-		"Server/IP.md": {Path: "Server/IP.md"},
-		"Other.md":     {Path: "Other.md"},
+		"Server":   {Path: "Server", IsDirectory: true},
+		child:      {Path: child},
+		"Other.md": {Path: "Other.md"},
 	}
 	metadata := map[string]*types.FileMetadata{
-		"Server":       {},
-		"Server/IP.md": {},
-		"Other.md":     {},
+		"Server":   {},
+		child:      {},
+		"Other.md": {},
 	}
 
 	deleted := removeRemotePathAndMetadata(remoteFiles, metadata, "Server")
@@ -70,7 +72,7 @@ func TestRemoveRemotePathAndMetadata_WhenPathIsDirectory_RemovesChildren(t *test
 	if _, ok := remoteFiles["Server"]; ok {
 		t.Fatal("expected Server to be removed from remote files")
 	}
-	if _, ok := remoteFiles["Server/IP.md"]; ok {
+	if _, ok := remoteFiles[child]; ok {
 		t.Fatal("expected Server/IP.md to be removed from remote files")
 	}
 	if _, ok := remoteFiles["Other.md"]; !ok {
@@ -80,7 +82,7 @@ func TestRemoveRemotePathAndMetadata_WhenPathIsDirectory_RemovesChildren(t *test
 	if _, ok := metadata["Server"]; ok {
 		t.Fatal("expected Server metadata to be removed")
 	}
-	if _, ok := metadata["Server/IP.md"]; ok {
+	if _, ok := metadata[child]; ok {
 		t.Fatal("expected Server/IP.md metadata to be removed")
 	}
 	if _, ok := metadata["Other.md"]; !ok {
@@ -99,7 +101,7 @@ func TestShouldDeleteRemoteDirectory_WhenFolderMetadataExists_ReturnsTrue(t *tes
 }
 
 func TestShouldDeleteRemoteDirectory_WhenOnlyChildMetadataExists_ReturnsTrue(t *testing.T) {
-	if !shouldDeleteRemoteDirectory("Account", types.LocalFileMap{}, map[string]*types.FileMetadata{"Account/IP.md": {}}) {
+	if !shouldDeleteRemoteDirectory("Account", types.LocalFileMap{}, map[string]*types.FileMetadata{filepath.FromSlash("Account/IP.md"): {}}) {
 		t.Fatal("expected stale remote directory to be deleted when only synced children remain")
 	}
 }

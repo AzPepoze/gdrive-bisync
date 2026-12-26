@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +24,7 @@ func TestHandleWatchEvent_WhenPathIsDirectory_DoesNotUpload(t *testing.T) {
 	cfg := &config.Config{RemoteFolderID: "root", IgnoreRegexps: []*regexp.Regexp{}}
 
 	handleWatchEvent(
+		context.Background(),
 		fsnotify.Event{Name: filepath.Join(root, "Server"), Op: fsnotify.Create},
 		root,
 		"Server",
@@ -47,9 +49,10 @@ func TestHandleWatchEvent_WhenParentFolderIsMissing_RemainsDeferred(t *testing.T
 	cfg := &config.Config{RemoteFolderID: "root", IgnoreRegexps: []*regexp.Regexp{}}
 
 	handleWatchEvent(
+		context.Background(),
 		fsnotify.Event{Name: filepath.Join(root, "Server", "IP.md"), Op: fsnotify.Create},
 		root,
-		"Server/IP.md",
+		filepath.FromSlash("Server/IP.md"),
 		fakeDrive,
 		sharedState,
 		cfg,
@@ -73,9 +76,10 @@ func TestHandleWatchEvent_WhenParentFolderExists_UploadsFile(t *testing.T) {
 	cfg := &config.Config{RemoteFolderID: "root", IgnoreRegexps: []*regexp.Regexp{}}
 
 	handleWatchEvent(
+		context.Background(),
 		fsnotify.Event{Name: filepath.Join(root, "Server", "IP.md"), Op: fsnotify.Create},
 		root,
-		"Server/IP.md",
+		filepath.FromSlash("Server/IP.md"),
 		fakeDrive,
 		sharedState,
 		cfg,
@@ -109,33 +113,11 @@ func TestHandleWatchEvent_ExistingDriveFile(t *testing.T) {
 				map[string]*types.FileMetadata{"note.txt": {RemoteMD5Checksum: "synced"}}, "")
 			event := fsnotify.Event{Name: filepath.Join(root, "note.txt"), Op: fsnotify.Write}
 
-			handleWatchEvent(event, root, "note.txt", fakeDrive, sharedState, &config.Config{RemoteFolderID: "root"}, nil, nil)
+			handleWatchEvent(context.Background(), event, root, "note.txt", fakeDrive, sharedState, &config.Config{RemoteFolderID: "root"}, nil, nil)
 
 			if len(fakeDrive.uploadCalls) != tc.wantUploads {
 				t.Fatalf("uploads = %d, want %d", len(fakeDrive.uploadCalls), tc.wantUploads)
 			}
 		})
-	}
-}
-
-func TestWatchFoldersAddsNestedFoldersAndSkipsIgnored(t *testing.T) {
-	root := t.TempDir()
-	for _, folder := range []string{"new/deep/deeper", "new/node_modules/pkg"} {
-		if err := os.MkdirAll(filepath.Join(root, folder), 0755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = watcher.Close() }()
-
-	ignore := []*regexp.Regexp{regexp.MustCompile(`node_modules`)}
-	if err := watchFolders(watcher, root, filepath.Join(root, "new"), ignore); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(watcher.WatchList()); got != 3 {
-		t.Fatalf("watched folders = %d (%v), want 3", got, watcher.WatchList())
 	}
 }

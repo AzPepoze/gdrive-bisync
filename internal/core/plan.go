@@ -78,7 +78,7 @@ func isHeld(path string, localFiles types.LocalFileMap, remoteFiles types.DriveF
 		if local := localFiles[current]; local != nil && local.Unsyncable {
 			return true
 		}
-		if remote := remoteFiles[current]; remote != nil && remote.Unsyncable {
+		if remote := remoteFiles[current]; remote != nil && (remote.Unsyncable || remote.CaseConflict) {
 			return true
 		}
 	}

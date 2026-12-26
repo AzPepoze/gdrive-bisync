@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -62,9 +62,9 @@ func (monitor *updateMonitor) message() string {
 	return update.Message(monitor.checker.State(), monitor.blocked())
 }
 
-func (monitor *updateMonitor) check() {
+func (monitor *updateMonitor) check(ctx context.Context) {
 	interval := update.CheckInterval
-	if err := monitor.checker.Check(context.Background()); err != nil {
+	if err := monitor.checker.Check(ctx); err != nil {
 		logger.Warn("Failed to check for a new version", "error", err)
 		interval = failedCheckRetryInterval
 	}
@@ -85,12 +85,19 @@ func (monitor *updateMonitor) announce() {
 	monitor.notifier.Notify("update-available", "gdrive-bisync update available", message)
 }
 
-// run never returns. restart is called once, when systemd can start the new version.
-func (monitor *updateMonitor) run(refreshStatus, restart func()) {
+// run returns when ctx ends. restart is called once, when systemd can start the new version.
+func (monitor *updateMonitor) run(ctx context.Context, refreshStatus, restart func()) {
+	ticker := time.NewTicker(updatePollInterval)
+	defer ticker.Stop()
 	wasBlocked := monitor.blocked()
-	for range time.Tick(updatePollInterval) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 		if time.Now().After(monitor.nextCheck) {
-			monitor.check()
+			monitor.check(ctx)
 		} else if monitor.blocked() && !wasBlocked {
 			monitor.announce()
 		}

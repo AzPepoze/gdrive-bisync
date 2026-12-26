@@ -4,12 +4,21 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"time"
+
+	"gdrive-bisync/internal/utils"
 )
 
-// StateUpdateRequired means syncing is stopped until a newer version is installed.
-const StateUpdateRequired = "update-required"
+const (
+	StateStarting = "starting"
+	StateSyncing  = "syncing"
+	StateIdle     = "idle"
+	StatePaused   = "paused"
+	StateError    = "error"
+	StateStopped  = "stopped"
+	// StateUpdateRequired means syncing is stopped until a newer version is installed.
+	StateUpdateRequired = "update-required"
+)
 
 type Status struct {
 	PID              int       `json:"pid"`
@@ -43,24 +52,7 @@ func WriteStatus(path string, status Status) error {
 	if err != nil {
 		return err
 	}
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".status-*.tmp")
-	if err != nil {
-		return err
-	}
-	temporaryPath := temporary.Name()
-	defer func() { _ = os.Remove(temporaryPath) }()
-	if err := temporary.Chmod(0600); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if _, err := temporary.Write(encoded); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	return os.Rename(temporaryPath, path)
+	return utils.WriteFileAtomic(path, encoded, 0600)
 }
 
 func ReadStatus(path string) (Status, error) {

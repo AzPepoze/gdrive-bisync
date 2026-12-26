@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -145,8 +146,12 @@ func TestDownloadKeepsFileModeAndHonoursBeforeReplace(t *testing.T) {
 			t.Fatal(err)
 		}
 		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm() != want {
-			t.Fatalf("%s mode = %v (%v), want %v", path, info.Mode().Perm(), err, want)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		// Windows has no Unix permission bits, so only check the mode elsewhere.
+		if runtime.GOOS != "windows" && info.Mode().Perm() != want {
+			t.Fatalf("%s mode = %v, want %v", path, info.Mode().Perm(), want)
 		}
 	}
 
@@ -166,7 +171,11 @@ func TestSaveTokenIsPrivateEvenForAnExistingFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("mode = %v (%v)", info.Mode().Perm(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows has no Unix permission bits, so only check the mode elsewhere.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Fatalf("mode = %v, want -rw-------", info.Mode().Perm())
 	}
 }

@@ -8,10 +8,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 
-	"gdrive-bisync/internal/config"
 	"gdrive-bisync/internal/services/logger"
 
 	"golang.org/x/oauth2"
@@ -21,14 +19,6 @@ import (
 
 const tokenFileMode os.FileMode = 0600
 
-func getTokenPath() string {
-	return filepath.Join(config.GetConfigDir(), "token.json")
-}
-
-func getCredentialsPath() string {
-	return filepath.Join(config.GetConfigDir(), "credentials.json")
-}
-
 type AuthorizedUser struct {
 	Type         string `json:"type"`
 	ClientID     string `json:"client_id"`
@@ -36,12 +26,18 @@ type AuthorizedUser struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
-// Authorize returns an authorized Drive client.
-func Authorize(ctx context.Context) (*http.Client, error) {
-	tokenPath := getTokenPath()
+// Connect opens Drive with the account saved in a token file.
+func Connect(ctx context.Context, tokenPath string) (*DriveService, error) {
+	client, err := authorize(ctx, tokenPath)
+	if err != nil {
+		return nil, err
+	}
+	return NewDriveService(client)
+}
+
+func authorize(ctx context.Context, tokenPath string) (*http.Client, error) {
 	b, err := os.ReadFile(tokenPath)
 	if err != nil {
-		logger.Error("Authentication failed: Could not load token.", "path", tokenPath, "error", err)
 		return nil, fmt.Errorf("authentication not configured: %w", err)
 	}
 
@@ -59,10 +55,9 @@ func Authorize(ctx context.Context) (*http.Client, error) {
 }
 
 // SetupAuthentication performs the OAuth2 flow and saves the token.
-func SetupAuthentication(ctx context.Context) error {
+func SetupAuthentication(ctx context.Context, credentialsPath, tokenPath string) error {
 	logger.Info("--- Google Drive Authentication Setup ---")
 
-	credentialsPath := getCredentialsPath()
 	b, err := os.ReadFile(credentialsPath)
 	if err != nil {
 		logger.Error(fmt.Sprintf("Error: '%s' not found.", credentialsPath))
@@ -86,7 +81,7 @@ func SetupAuthentication(ctx context.Context) error {
 		return fmt.Errorf("unable to parse client secret file to config: %w", err)
 	}
 
-	client := getClient(ctx, config)
+	client := getClient(ctx, config, tokenPath)
 	if client == nil {
 		return fmt.Errorf("failed to get client")
 	}
@@ -96,7 +91,7 @@ func SetupAuthentication(ctx context.Context) error {
 }
 
 // getClient uses the config to generate a token, then saves it.
-func getClient(ctx context.Context, config *oauth2.Config) *http.Client {
+func getClient(ctx context.Context, config *oauth2.Config, tokenPath string) *http.Client {
 
 	// Listen on a random free port
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -182,7 +177,6 @@ func getClient(ctx context.Context, config *oauth2.Config) *http.Client {
 		RefreshToken: tok.RefreshToken,
 	}
 
-	tokenPath := getTokenPath()
 	if err := saveToken(tokenPath, payload); err != nil {
 		logger.Error("Unable to cache oauth token", "error", err)
 		return nil

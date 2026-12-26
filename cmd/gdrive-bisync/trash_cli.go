@@ -72,18 +72,13 @@ func hasDriveEntry(entries []utils.TrashEntry) bool {
 	return false
 }
 
-func driveUntrasherFor(ctx context.Context, entries []utils.TrashEntry) utils.DriveUntrasher {
+func driveUntrasherFor(ctx context.Context, tokenFile string, entries []utils.TrashEntry) utils.DriveUntrasher {
 	if !hasDriveEntry(entries) {
 		return nil
 	}
-	httpClient, err := api.Authorize(ctx)
+	service, err := api.Connect(ctx, tokenFile)
 	if err != nil {
 		logger.Error("Google Drive login failed", "error", err)
-		return nil
-	}
-	service, err := api.NewDriveService(httpClient)
-	if err != nil {
-		logger.Error("Failed to create Drive service", "error", err)
 		return nil
 	}
 	return service
@@ -163,9 +158,9 @@ func selectTrashForRestore(entries []utils.TrashEntry, request trashRequest) ([]
 	return uniqueTrashEntries(append(byID, byPattern...)), missing, true
 }
 
-func restoreTrashEntries(ctx context.Context, paths appstate.Paths, root string, entries []utils.TrashEntry, missing []string) int {
-	drive := driveUntrasherFor(ctx, entries)
-	results := utils.RestoreEntries(ctx, root, entries, drive)
+func restoreTrashEntries(ctx context.Context, current session, entries []utils.TrashEntry, missing []string) int {
+	drive := driveUntrasherFor(ctx, current.tokenFile(), entries)
+	results := utils.RestoreEntries(ctx, current.localPath, entries, drive)
 	printRestoreResults(results)
 	printMissingTrash(missing)
 
@@ -173,7 +168,7 @@ func restoreTrashEntries(ctx context.Context, paths appstate.Paths, root string,
 	total := len(results) + len(missing)
 	fmt.Printf("Restored %d of %d\n", restored, total)
 	if restoredDriveEntry(results) {
-		requestSyncAfterDriveRestore(paths)
+		requestSyncAfterDriveRestore(current.runtime)
 	}
 	if restored < total {
 		return 1
@@ -181,8 +176,8 @@ func restoreTrashEntries(ctx context.Context, paths appstate.Paths, root string,
 	return 0
 }
 
-func runTrashRestore(paths appstate.Paths, root string, request trashRequest) int {
-	entries, err := utils.ListTrash(root)
+func runTrashRestore(current session, request trashRequest) int {
+	entries, err := utils.ListTrash(current.localPath)
 	if err != nil {
 		logger.Error("Failed to list trash", "error", err)
 		return 1
@@ -192,12 +187,12 @@ func runTrashRestore(paths appstate.Paths, root string, request trashRequest) in
 		fmt.Printf("No trash entries match %s\n", request.pattern)
 		return 1
 	}
-	return restoreTrashEntries(context.Background(), paths, root, selected, missing)
+	return restoreTrashEntries(context.Background(), current, selected, missing)
 }
 
-func runTrashCommand(paths appstate.Paths, root string, request trashRequest) int {
+func runTrashCommand(current session, request trashRequest) int {
 	if request.list {
-		return runTrashList(root)
+		return runTrashList(current.localPath)
 	}
-	return runTrashRestore(paths, root, request)
+	return runTrashRestore(current, request)
 }

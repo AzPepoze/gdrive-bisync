@@ -14,14 +14,11 @@ type Paths struct {
 	SyncNowFile string
 	DryRunFile  string
 	UpdateFile  string
+	StopFile    string
+	RestartFile string
 }
 
-func DefaultPaths() (Paths, error) {
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		return Paths{}, err
-	}
-	directory := filepath.Join(configDir, "gdrive-bisync", "runtime")
+func PathsIn(directory string) Paths {
 	return Paths{
 		Directory:   directory,
 		LockFile:    filepath.Join(directory, "instance.lock"),
@@ -31,7 +28,9 @@ func DefaultPaths() (Paths, error) {
 		SyncNowFile: filepath.Join(directory, "sync-now"),
 		DryRunFile:  filepath.Join(directory, "dry-run"),
 		UpdateFile:  filepath.Join(directory, "update.json"),
-	}, nil
+		StopFile:    filepath.Join(directory, "stop"),
+		RestartFile: filepath.Join(directory, "restart"),
+	}
 }
 
 func (paths Paths) EnsureDirectory() error {

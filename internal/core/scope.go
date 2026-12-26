@@ -12,7 +12,7 @@ import (
 )
 
 // scanVersion rises when older versions may have saved an incomplete remote file list.
-const scanVersion = 1
+const scanVersion = 2
 
 func ScopeFor(cfg *config.Config) store.Scope {
 	ignoreHash := sha256.Sum256([]byte(strings.Join(cfg.Ignore, "\n")))
