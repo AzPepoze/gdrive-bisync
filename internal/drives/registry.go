@@ -36,6 +36,8 @@ type Drive struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	AccountID string `json:"account"`
+	// RemotePath is only shown to the user; the settings hold the folder's ID.
+	RemotePath string `json:"folder,omitempty"`
 }
 
 type Account struct {
@@ -47,6 +49,7 @@ type NewDrive struct {
 	Name           string
 	AccountID      string
 	RemoteFolderID string
+	RemotePath     string
 	LocalPath      string
 }
 
@@ -128,15 +131,8 @@ func (registry *Registry) AddDrive(request NewDrive) (Drive, error) {
 	if err := registry.CheckLocalPath(request.LocalPath, ""); err != nil {
 		return Drive{}, err
 	}
-	drive := Drive{ID: registry.freeDriveID(), Name: name, AccountID: request.AccountID}
-	settings := map[string]any{
-		config.KeyLocalSyncPath:  request.LocalPath,
-		config.KeyRemoteFolderID: request.RemoteFolderID,
-	}
-	if err := config.Update(registry.DrivePaths(drive.ID).ConfigFile, settings); err != nil {
-		return Drive{}, err
-	}
-	if err := ForgetSyncState(request.LocalPath); err != nil {
+	drive := Drive{ID: registry.freeDriveID(), Name: name, AccountID: request.AccountID, RemotePath: request.RemotePath}
+	if err := registry.saveFolders(drive.ID, request); err != nil {
 		return Drive{}, err
 	}
 	registry.Drives = append(registry.Drives, drive)
@@ -150,6 +146,33 @@ func (registry *Registry) AddMainDrive() error {
 	}
 	registry.Drives = []Drive{{ID: MainID, Name: defaultDriveName, AccountID: MainID}}
 	return registry.save()
+}
+
+// ChangeFolders gives a stopped drive another pair of folders. The next sync compares them like new ones and deletes nothing.
+func (registry *Registry) ChangeFolders(id string, request NewDrive) error {
+	index := registry.driveIndex(id)
+	if index < 0 {
+		return ErrUnknownDrive
+	}
+	if err := registry.CheckLocalPath(request.LocalPath, id); err != nil {
+		return err
+	}
+	if err := registry.saveFolders(id, request); err != nil {
+		return err
+	}
+	registry.Drives[index].RemotePath = request.RemotePath
+	return registry.save()
+}
+
+// saveFolders forgets the old sync state first: old state with new folders would look like deleted files.
+func (registry *Registry) saveFolders(id string, request NewDrive) error {
+	if err := ForgetSyncState(request.LocalPath); err != nil {
+		return err
+	}
+	return config.Update(registry.DrivePaths(id).ConfigFile, map[string]any{
+		config.KeyLocalSyncPath:  request.LocalPath,
+		config.KeyRemoteFolderID: request.RemoteFolderID,
+	})
 }
 
 func (registry *Registry) RenameDrive(id, name string) error {

@@ -3,6 +3,7 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -20,7 +21,10 @@ const (
 	restartDelay  = 10 * time.Second
 	stopTimeout   = 30 * time.Second
 	stopPoll      = 100 * time.Millisecond
+	holdAttempts  = 5
 )
+
+var ErrStillRunning = errors.New("the drive did not stop syncing in time. Try again in a moment")
 
 // Exit codes that a sync process ends with.
 const (
@@ -254,6 +258,25 @@ func stopAll(workers map[string]*worker) {
 // ============================
 // Leftover processes
 // ============================
+
+// WhileStopped runs work while no process syncs this drive. Holding the lock keeps a new process from starting.
+func WhileStopped(paths appstate.Paths, work func() error) error {
+	if err := paths.EnsureDirectory(); err != nil {
+		return err
+	}
+	for range holdAttempts {
+		if !StopRunning(paths) {
+			break
+		}
+		lock, err := appstate.AcquireInstanceLock(paths.LockFile)
+		if err != nil {
+			continue // The tray started the drive again in between.
+		}
+		defer func() { _ = lock.Close() }()
+		return work()
+	}
+	return ErrStillRunning
+}
 
 // StopRunning asks a process that already syncs this drive to stop, for example one left over
 // from an older version, and waits until it did.

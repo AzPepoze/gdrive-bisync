@@ -98,6 +98,7 @@ func (m *setupModel) newDrive() drives.NewDrive {
 		Name:           m.name,
 		AccountID:      m.account.ID,
 		RemoteFolderID: m.chosen.ID,
+		RemotePath:     m.chosenPath,
 		LocalPath:      m.localPath,
 	}
 }

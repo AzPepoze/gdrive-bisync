@@ -209,7 +209,7 @@ func TestSetupFromDroppedClientToAddDrive(t *testing.T) {
 	settle(t, model, enterKey(model))
 	assertScreen(t, model, screenDone)
 
-	want := drives.NewDrive{Name: testRootName, AccountID: testAccountID, RemoteFolderID: testRootID, LocalPath: local}
+	want := drives.NewDrive{Name: testRootName, AccountID: testAccountID, RemoteFolderID: testRootID, RemotePath: testRootName, LocalPath: local}
 	if len(fake.added) != 1 || fake.added[0] != want {
 		t.Fatalf("AddDrive got %+v, want %+v", fake.added, want)
 	}

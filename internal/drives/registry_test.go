@@ -174,3 +174,35 @@ func TestRemovedDriveKeepsSyncedFilesAndFreesItsSettings(t *testing.T) {
 		t.Fatal("the drive is still listed")
 	}
 }
+
+func TestChangedFoldersForgetOldSyncStateAndKeepOtherSettings(t *testing.T) {
+	registry := loadRegistry(t, testLocations(t))
+	local := t.TempDir()
+	drive := addDrive(t, registry, "Work", local)
+	other := addDrive(t, registry, "Other", t.TempDir())
+	settingsFile := registry.DrivePaths(drive.ID).ConfigFile
+	if err := config.Update(settingsFile, map[string]any{config.KeyMaxDeletionsPerSync: 7}); err != nil {
+		t.Fatal(err)
+	}
+	database := filepath.Join(local, config.DefaultConfig.DBFileName)
+	writeFile(t, database, "old state")
+	writeFile(t, filepath.Join(local, "note.txt"), "keep")
+
+	request := NewDrive{RemoteFolderID: "new-id", RemotePath: "My Drive / New", LocalPath: local}
+	if err := registry.ChangeFolders(drive.ID, request); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.Load(settingsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.RemoteFolderID != "new-id" || settings.MaxDeletionsPerSync != 7 {
+		t.Fatalf("remote = %q, deletions = %d", settings.RemoteFolderID, settings.MaxDeletionsPerSync)
+	}
+	if isFile(database) || !isFile(filepath.Join(local, "note.txt")) {
+		t.Fatal("expected the old state to be gone and the synced file to stay")
+	}
+	if err := registry.ChangeFolders(other.ID, request); !errors.Is(err, ErrOverlap) {
+		t.Fatalf("another drive's folder was accepted: %v", err)
+	}
+}
