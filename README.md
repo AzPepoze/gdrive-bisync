@@ -1,10 +1,20 @@
-# gdrive-bisync
+<p align="center">
+  <img src="assets/icon.png" alt="gdrive-bisync icon" width="112">
+</p>
 
-Keep a folder on your computer in sync with Google Drive.
+<h1 align="center">gdrive-bisync</h1>
 
-It runs quietly in the background. A terminal dashboard shows activity, errors and deleted files, and holds all settings.
+<p align="center">Keep a folder on your computer in sync with Google Drive, on Windows and Linux.</p>
 
-You can sync several folders, from several Google accounts. Each pair of folders is called a **drive** here.
+```mermaid
+flowchart LR
+    pc["Folder on this PC"] <--> app["gdrive-bisync"] <--> drive["Google Drive"]
+```
+
+- **Both ways:** a change on one side is copied to the other.
+- **In the background:** it syncs quietly. A dashboard in the terminal shows activity, errors and deleted files, and holds the settings.
+- **Careful with your files:** deleted files go to a trash you can restore from, and unusually large deletions are held back.
+- **Several folders and accounts:** each pair of folders is called a **drive** here.
 
 ## Install
 
@@ -12,20 +22,24 @@ You can sync several folders, from several Google accounts. Each pair of folders
 
 You need Windows 10 or 11. Admin rights are not needed.
 
-1. Download [gdrive-bisync_windows_amd64.exe](https://github.com/AzPepoze/gdrive-bisync/releases/latest/download/gdrive-bisync_windows_amd64.exe). For a PC with an ARM processor, download [gdrive-bisync_windows_arm64.exe](https://github.com/AzPepoze/gdrive-bisync/releases/latest/download/gdrive-bisync_windows_arm64.exe).
-2. Open the file. Windows may say that it protected your PC, because the program is not signed: click **More info**, then **Run anyway**.
+1. **Download the program**
+
+   Open the [latest release](https://github.com/AzPepoze/gdrive-bisync/releases/latest) and download the file for your PC from **Assets**:
+
+   | Your PC | File |
+   |---|---|
+   | Most PCs | `gdrive-bisync_windows_amd64.exe` |
+   | PCs with an ARM processor | `gdrive-bisync_windows_arm64.exe` |
+
+2. **Open the file**
+
+   Windows may say that it protected your PC, because the program is not signed. Click **More info**, then **Run anyway**.
 
 The program installs itself, adds **Google Drive Sync** to the Start menu and opens the setup screens. You can delete the downloaded file afterwards.
 
 ### Arch Linux (AUR)
 
-The latest release:
-
-```bash
-paru -S gdrive-bisync
-```
-
-Or the latest commit:
+The [AUR package](https://aur.archlinux.org/packages/gdrive-bisync-git) builds the latest commit:
 
 ```bash
 paru -S gdrive-bisync-git
@@ -33,37 +47,60 @@ paru -S gdrive-bisync-git
 
 ### Other Linux
 
-Download the archive for your system from the [latest release](https://github.com/AzPepoze/gdrive-bisync/releases/latest), then run this in the folder that holds it:
+1. **Download the archive**
 
-```bash
-tar -xzf gdrive-bisync_*_linux_amd64.tar.gz
-sudo install -m 0755 gdrive-bisync /usr/local/bin/gdrive-bisync
-```
+   Open the [latest release](https://github.com/AzPepoze/gdrive-bisync/releases/latest) and download the file for your system from **Assets**. Its name ends in `linux_amd64.tar.gz` for most PCs, or `linux_arm64.tar.gz` for ARM.
+
+2. **Install it**
+
+   Run this in the folder that holds the archive. On ARM, write `arm64` instead of `amd64`.
+
+   ```bash
+   tar -xzf gdrive-bisync_*_linux_amd64.tar.gz
+   sudo install -m 0755 gdrive-bisync /usr/local/bin/gdrive-bisync
+   ```
 
 ## Set up
 
-On Windows the setup screens open by themselves. On Linux, start them with:
+The setup screens connect your Google account and let you choose what to sync. You need a Google account and a web browser.
+
+On Windows the screens open by themselves. On Linux, start them with:
 
 ```bash
 gdrive-bisync
 ```
 
-The screens guide you through five steps:
+1. **Google client**
 
-1. **Google client:** a free key file that lets this program use Google Drive in your name. The first Google page opens by itself, and **Enter** opens the next one. Each page also has a number key and a link. Drop the downloaded file into the window, or let the program find it in your Downloads folder.
-2. **Sign in:** your browser opens. Choose your Google account and allow access. Google may warn you about an unverified app. That app is the one you just made: click **Advanced**, then the **Go to** link.
-3. **Folder on this PC:** choose the folder that holds your files.
-4. **Folder on Google Drive:** choose all of My Drive, one folder, or a shared drive.
-5. **Check and start:** see how many files will be uploaded, downloaded or deleted. Nothing is synced until you confirm.
+   A free key file that lets this program use Google Drive in your name. The screen takes you through the Google pages that make it:
 
-> [!IMPORTANT]
-> In step 1, do click **Publish app** on the Google page. Without it, Google signs you out every 7 days.
+   - The first page opens by itself, and **Enter** opens the next one. Each page also has a number key and a link.
+   - Click **Publish app** when you get to it. Without it, Google signs you out every 7 days.
+   - Drop the downloaded file into the window, or let the program find it in your Downloads folder.
 
-## Run
+2. **Sign in**
+
+   Your browser opens. Choose your Google account and allow access.
+
+   Google may warn you about an unverified app. That app is the one you just made: click **Advanced**, then the **Go to** link.
+
+3. **Folder on this PC**
+
+   Choose the folder that holds your files.
+
+4. **Folder on Google Drive**
+
+   Choose all of My Drive, one folder, or a shared drive.
+
+5. **Check and start**
+
+   See how many files will be uploaded, downloaded or deleted. Nothing is synced until you confirm.
+
+## Keep it running
 
 ### Windows
 
-After setup, an icon near the clock shows that syncing runs. It starts with Windows, unless you turned that off.
+Syncing starts after setup, and again each time Windows starts, unless you turned that off. An icon near the clock shows how it goes:
 
 | Icon | Meaning |
 |---|---|
@@ -78,68 +115,92 @@ After setup, an icon near the clock shows that syncing runs. It starts with Wind
 
 ### Linux
 
-If you installed the Arch package, start the background service:
+A background service keeps your files in sync and starts when you log in.
 
-```bash
-systemctl --user enable --now gdrive-bisync
-```
+1. **Add the service**
 
-If you installed from a release archive, install the service first:
+   Skip this step if you installed the Arch package, which already has it.
 
-```bash
-gdrive-bisync --install-service
-systemctl --user enable --now gdrive-bisync
-```
+   ```bash
+   gdrive-bisync --install-service
+   ```
 
-The service syncs the first drive. For another drive, keep this running in a terminal, with the drive's name:
+2. **Start it**
+
+   ```bash
+   systemctl --user enable --now gdrive-bisync
+   ```
+
+3. **Check that it runs**
+
+   ```bash
+   systemctl --user status gdrive-bisync
+   ```
+
+   You should see `active (running)`.
+
+The service syncs the first drive. For another drive, keep this running in a terminal, with the drive's name instead of `Work`:
 
 ```bash
 gdrive-bisync --daemon --drive "Work"
 ```
 
-Open the dashboard:
+## Dashboard
+
+On Windows, click the icon near the clock. On Linux, run:
 
 ```bash
 gdrive-bisync
 ```
 
-## Dashboard
-
 | Key | Action |
 |:---:|---|
-| `1`–`8` | Change page |
-| `[` and `]` | Show another drive |
+| `1`–`8` | Open a page |
+| `Tab`, `←` `→` | Next or previous page |
+| `↑` `↓` | Scroll, or move in a list |
+| `[` `]` | Show another drive |
 | `s` | Sync now |
-| `d` | Preview a dry run |
+| `d` | Preview a sync without changing files |
 | `p` | Pause or resume |
+| `/` | Filter activity, logs and trash |
+| `e` | Show only errors |
 | `f` | Hide or show file paths |
+| `Esc` | Clear the filter |
 | `?` | Help |
 | `q` | Close the dashboard. Syncing goes on |
 
-The **Settings** page changes folders, how often to check, deletion limits, notifications and ignored files. It also adds and removes drives and signs in to Google again. Removing a drive keeps its files on both sides.
-## Updates
+The **Settings** page changes folders, deletion limits, notifications and more. It also adds and removes drives. Removing a drive keeps its files on both sides.
 
-gdrive-bisync checks for a new release when it starts and every 6 hours.
+## Command usage
 
-- **New release found:** you get a notification, and syncing continues for 24 hours after the release was published.
-- **After 24 hours:** syncing stops until you update. The dashboard, `--status`, `--dry-run` and trash restore keep working.
-- **No internet or GitHub is down:** syncing continues, unless the last successful check already requires an update.
+```bash
+gdrive-bisync [options]
+```
 
-- **Windows:** right-click the icon near the clock and choose **Update available…**. Download the new file and open it. It replaces the old version and keeps your settings.
-- **Linux:** update the same way you installed it. The background service restarts by itself within a few minutes. If you started gdrive-bisync yourself, restart it.
+Without options in a terminal, it opens the dashboard, or the setup screens if nothing is set up yet.
 
-## Useful commands
-
-| Command | What it does |
-|---|---|
-| `gdrive-bisync --status` | Show current sync status |
-| `gdrive-bisync --dry-run` | Preview changes safely |
-| `gdrive-bisync --pause` | Pause syncing |
-| `gdrive-bisync --resume` | Resume syncing |
-| `gdrive-bisync --trash-list` | Show recoverable deleted files |
-| `gdrive-bisync --trash-restore ID1,ID2` | Restore one or more deleted files by ID |
-| `gdrive-bisync --trash-restore-path 'Work/career *'` | Restore every deleted file whose path or parent folder matches |
-| `journalctl --user -u gdrive-bisync -f` | Follow service logs (Linux) |
+| Option | Default | Description |
+|---|---|---|
+| `--drive` | first drive | Name of the drive to use. Works with the other options |
+| `--status` | off | Show the sync status |
+| `--dry-run` | off | Show what a sync would do, without changing files |
+| `--pause` | off | Pause syncing |
+| `--resume` | off | Resume syncing |
+| `--trash-list` | off | List deleted files that can be restored |
+| `--trash-restore` | none | Restore deleted files by ID, separated by commas |
+| `--trash-restore-path` | none | Restore deleted files whose path or parent folder matches a pattern |
+| `--tui` | off | Open the dashboard |
+| `--add-drive` | off | Open the setup screens to add a drive |
+| `--daemon` | off | Sync one drive in this terminal until you stop it |
+| `-l --show-logs` | off | Print the logs in the terminal |
+| `--allow-unsafe-deletes` | off | Sync without the [deletion limits](docs/safety.md#allow-a-large-deletion) |
+| `-f --force` | off | Delete the saved sync state and start with a fresh sync |
+| `-s --setup` | off | Connect a Google account without the setup screens |
+| `--install-service` | off | Add the background service (Linux only) |
+| `--uninstall-service` | off | Remove the background service (Linux only) |
+| `--tray` | off | Sync every drive and show the icon near the clock (Windows only) |
+| `--uninstall` | off | Remove the program and keep all synced files (Windows only) |
+| `-h --help` | off | Show every option |
 
 On Windows, open **PowerShell** and use the full path of the program:
 
@@ -147,124 +208,62 @@ On Windows, open **PowerShell** and use the full path of the program:
 & "$env:LOCALAPPDATA\Programs\gdrive-bisync\gdrive-bisync.exe" --status
 ```
 
-### Restore deleted files
-
-- `--trash-list` shows files deleted on this computer (`local`) and on Google Drive (`drive`) in the `WHERE` column.
-- Restore by ID with a comma-separated list:
-
-```bash
-gdrive-bisync --trash-list
-gdrive-bisync --trash-restore ID1,ID2
-```
-
-- Restore by path with a pattern:
-
-```bash
-gdrive-bisync --trash-restore-path 'Work/career *'
-```
-
-- Restored Drive files download again on the next sync.
-
-- With several drives, add `--drive` and the drive's name to any command:
-
-```bash
-gdrive-bisync --status --drive "Work"
-```
-
-Run `gdrive-bisync --help` to see every option.
-
-## Configuration
-
-The dashboard's **Settings** page covers what most people need, so you can skip this part.
-
-Every setting is also in a file, one per drive. On Windows, `~` is your user folder, for example `C:\Users\you`.
-
-| Drive | Settings file |
-|---|---|
-| First one | `~/.config/gdrive-bisync/config/config.json` |
-| Others | `~/.config/gdrive-bisync/drives/drive-2/config.json`, then `drive-3` and so on |
-
-Change folders on the **Settings** page only. It compares the new folders first, so nothing is deleted by mistake.
-
-Common settings:
-
-| Setting | Default | Meaning |
-|---|---:|---|
-| `PERIODIC_SYNC_INTERVAL_MS` | `60000` | Check Drive every 60 seconds |
-| `MAX_DELETIONS_PER_SYNC` | `20` | Stop unexpectedly large deletions |
-| `MAX_DELETION_PERCENT` | `5` | Maximum deletion percentage |
-| `DATABASE_BACKUP_COUNT` | `5` | Number of state backups to keep |
-| `DESKTOP_NOTIFICATIONS` | `true` | Show important notifications |
-| `ignore` | dependency and cache folders | Path patterns to ignore, as regular expressions. Your list replaces the default one |
-
-See [config/config.example.json](config/config.example.json) for every setting.
-
-## Moves and renames
-
-- A moved or renamed file keeps its Google Drive item, so its links and version history stay.
-- A folder keeps its Drive item when all of its synced files are unchanged. If one was edited or deleted before the sync, the unchanged files move one by one into a new folder.
-- A file that you move and edit on this computer before the next sync is uploaded again as a new file, and the old copy goes to Google Drive trash.
-
-## Safety
-
-- Use `--dry-run` whenever you are unsure.
-- Large deletions are held back while everything else keeps syncing. Every file in a deleted folder counts.
-- If a file changed on both sides and the Drive version wins, your local version goes to recoverable trash.
-- Local deletions go to recoverable trash.
-- Remote deletions use Google Drive trash.
-- Downloads and sync-state updates are atomic.
-
-### Allow a large deletion
-
-Check the plan first, then run one sync without the limit.
-
-On Windows, right-click the icon near the clock and choose **Quit**. Then open **PowerShell** and run:
-
-```powershell
-& "$env:LOCALAPPDATA\Programs\gdrive-bisync\gdrive-bisync.exe" --dry-run
-& "$env:LOCALAPPDATA\Programs\gdrive-bisync\gdrive-bisync.exe" --allow-unsafe-deletes --show-logs
-```
-
-Press `Ctrl+C` after `Sync cycle finished`, then open **Google Drive Sync** from the Start menu.
-
-On Linux, run:
-
-```bash
-systemctl --user stop gdrive-bisync
-gdrive-bisync --dry-run
-gdrive-bisync --allow-unsafe-deletes --show-logs
-```
-
-Press `Ctrl+C` after `Sync cycle finished`, then start the service again:
-
-```bash
-systemctl --user start gdrive-bisync
-```
-
-## What is not synced
-
-- Google Docs, Sheets, Slides and shortcuts. They stay on Drive, and so does the folder they are in.
-- Links to folders. Links to files are synced as normal files.
-- Drive files with `/` in their name.
-- On Windows: Drive files with a name that Windows cannot store, such as `a:b` or `CON`. Of two names that differ only in upper and lower case, one is synced.
-- On Windows: a rename on the PC that changes only upper and lower case. Drive keeps the old spelling.
-
 ## Uninstall
 
-On Windows, open **Settings > Apps > Installed apps**, find **gdrive-bisync** and choose **Uninstall**. Your synced files and your settings stay.
+Your synced files stay on both sides.
 
-On Linux, stop the service, then remove the program the way you installed it:
+### Windows
 
-```bash
-gdrive-bisync --uninstall-service
-```
+1. Open **Settings > Apps > Installed apps**.
+2. Find **gdrive-bisync** and choose **Uninstall**.
+
+Your settings stay too, in case you install it again.
+
+### Linux
+
+1. **Stop the service**
+
+   ```bash
+   systemctl --user disable --now gdrive-bisync
+   ```
+
+2. **Remove the program**
+
+   If you installed the Arch package:
+
+   ```bash
+   sudo pacman -R gdrive-bisync-git
+   ```
+
+   If you installed from a release archive:
+
+   ```bash
+   gdrive-bisync --uninstall-service
+   sudo rm /usr/local/bin/gdrive-bisync
+   ```
 
 ## Common problems
 
-- **Google signed me out after a week:** the app is still in testing. Open the [audience page](https://console.cloud.google.com/auth/audience), click **Publish app**, then choose **Google account** on the dashboard's **Settings** page to sign in again.
-- **Google says access is blocked:** check that the client has the type **Desktop app** and that the Google Drive API is turned on in the same project.
+- **Google signed me out after a week:** the app is still in testing. Open the [audience page](https://console.cloud.google.com/auth/audience) and click **Publish app**. Then choose **Google account** on the dashboard's **Settings** page to sign in again.
+- **Google says access is blocked:** check that the client has the type **Desktop app**, and that the Google Drive API is turned on in the same project.
+- **Syncing stopped and asks for an update:** a newer release is more than 24 hours old. [Update the program](docs/updates.md).
+- **Deleted files are not deleted on the other side:** the deletion was larger than the limit, so it is held back. [Allow a large deletion](docs/safety.md#allow-a-large-deletion).
+- **A file is not synced:** some kinds of files are left out. See [what is not synced](docs/safety.md#what-is-not-synced).
 - **The window closed with an error:** the message box names the folder with the log files.
+- **I want to see the logs:** open the dashboard's **Logs** page. On Linux, you can also run:
+
+  ```bash
+  journalctl --user -u gdrive-bisync -f
+  ```
 
 Something else? [Open an issue](https://github.com/AzPepoze/gdrive-bisync/issues).
 
-For development information, see [CONTRIBUTING.md](CONTRIBUTING.md).
+## More
+
+| Page | What it covers |
+|---|---|
+| [Restore deleted files](docs/restore-files.md) | Get files back from the trash |
+| [Safety](docs/safety.md) | Deletion limits, moved files, and what is not synced |
+| [Settings](docs/settings.md) | Every setting, and where it is saved |
+| [Updates](docs/updates.md) | How to update, and what happens if you wait |
+| [Contributing](docs/contributing.md) | Build, test and change the program |

@@ -7,13 +7,15 @@ Thanks for helping improve gdrive-bisync. Bug fixes, tests, documentation, and f
 - Search existing issues and pull requests first.
 - Open an issue before starting a large feature or major redesign.
 - Never include OAuth credentials, tokens, Drive IDs, or private filenames in code, tests, screenshots, or logs.
-- Test against a dedicated temporary Drive folder—not your main Drive.
+- Test against a temporary Drive folder, never your main Drive.
 
-## Development workflow
+## Make a change
 
-Pull requests should target the `dev` branch. Do not open feature pull requests directly against `main`.
+You will fork the project, change it on your own branch, and open a pull request against `main`. You need Git, Make, Go 1.25 or newer, and [golangci-lint](https://golangci-lint.run/docs/welcome/install/).
 
 ### 1. Fork and clone
+
+Fork the project on GitHub, then run this with your GitHub name instead of `YOUR_USERNAME`:
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/gdrive-bisync.git
@@ -21,11 +23,23 @@ cd gdrive-bisync
 git remote add upstream https://github.com/AzPepoze/gdrive-bisync.git
 ```
 
-### 2. Start from the latest `dev`
+### 2. Run it from source
+
+```bash
+make dev
+```
+
+This opens the dashboard, or the setup screens if nothing is set up yet. `make dev` is a shortcut for `go run ./cmd/gdrive-bisync`. Pass options with `ARGS`:
+
+```bash
+make dev ARGS="--dry-run"
+```
+
+### 3. Start a branch from the latest `main`
 
 ```bash
 git fetch upstream
-git switch -c fix/short-description upstream/dev
+git switch -c fix/short-description upstream/main
 ```
 
 Use a clear branch name:
@@ -37,17 +51,23 @@ docs/setup-guide
 test/trash-restore
 ```
 
-### 3. Make a focused change
+### 4. Make a focused change
 
 - Keep the pull request limited to one problem.
 - Add regression tests for bug fixes.
 - Preserve unrelated code and behavior.
-- Update the README when flags, configuration, or user behavior changes.
-- Put contributor and internal details in this file, not the README.
+- Update the docs in the same pull request:
 
-### 4. Verify your work
+| What changed | Where to write it |
+|---|---|
+| Options, install, setup, dashboard keys | `README.md` |
+| A setting or its default | `docs/settings.md` |
+| Deletion limits, moves, files that are not synced | `docs/safety.md` |
+| Trash and restore | `docs/restore-files.md` |
+| Update rules | `docs/updates.md` |
+| Contributor and internal details | This page |
 
-Go 1.25 or newer is required.
+### 5. Check your work
 
 ```bash
 make check
@@ -63,7 +83,7 @@ gofmt -w $(git ls-files '*.go')
 
 Changes involving deletion, trash, path handling, locking, downloads, or sync-state persistence need targeted tests because those areas protect user data.
 
-### 5. Commit and push
+### 6. Commit and push
 
 Use a short commit message that explains the result:
 
@@ -79,12 +99,12 @@ Then push your branch:
 git push -u origin fix/short-description
 ```
 
-### 6. Open a pull request
+### 7. Open a pull request
 
 Open the pull request with:
 
 - Base repository: `AzPepoze/gdrive-bisync`
-- Base branch: `dev`
+- Base branch: `main`
 - Compare branch: your feature branch
 
 Include:
@@ -97,7 +117,7 @@ Include:
 
 ## Pull request checklist
 
-- [ ] The PR targets `dev`.
+- [ ] The pull request targets `main`.
 - [ ] The change is focused and does not include unrelated formatting.
 - [ ] Tests cover new behavior or the reported bug.
 - [ ] Unit tests and the race detector pass.
@@ -105,6 +125,21 @@ Include:
 - [ ] Linux and Windows builds succeed.
 - [ ] User-facing changes are documented.
 - [ ] No private data, credentials, or tokens are included.
+
+## Safety expectations
+
+gdrive-bisync handles user files. Prefer stopping safely over guessing.
+
+- Do not bypass deletion limits implicitly.
+- Do not permanently delete files when trash is available.
+- Keep writes atomic where possible.
+- Validate that paths remain inside the sync root.
+- Return and test errors from destructive operations.
+- Avoid logging private filenames in tests or examples.
+
+## Review
+
+Maintainers may request smaller commits, more tests, or a safer design. Address review comments on the same branch; the pull request updates automatically when you push new commits.
 
 ## Project layout
 
@@ -132,19 +167,21 @@ Include:
 
 ## Packaging and releases
 
-Build and install from source:
+### Build and install from source
 
 ```bash
 go build -o gdrive-bisync ./cmd/gdrive-bisync
 sudo install -m 0755 gdrive-bisync /usr/local/bin/gdrive-bisync
 ```
 
-Build the Arch package from your local clone instead of GitHub:
+### Build the Arch package from your clone
 
 ```bash
 cd packaging/arch/gdrive-bisync-git
 GDRIVE_BISYNC_SOURCE=file://$PWD/../../.. makepkg -si
 ```
+
+### Change the Windows icon or manifest
 
 After changing `assets/icon.png` or a file in `cmd/gdrive-bisync/winres`, rebuild the `.syso` files that hold them:
 
@@ -153,11 +190,13 @@ cd cmd/gdrive-bisync
 go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64,arm64
 ```
 
-Try a release locally without publishing:
+### Try a release without publishing
 
 ```bash
 go run github.com/goreleaser/goreleaser/v2@latest release --snapshot --clean --skip=publish
 ```
+
+### Publish a release
 
 Every build sets its version with `-ldflags "-X gdrive-bisync/internal/update.Version=X.Y.Z"`. A build without it never checks for updates.
 
@@ -175,17 +214,6 @@ curl -sL https://github.com/AzPepoze/gdrive-bisync/archive/refs/tags/vX.Y.Z.tar.
 - Raise `scanVersion` in `internal/core/scope.go` when older versions may have saved an incomplete Drive file list. It forces one full scan after the update.
 - `internal/core/regression_test.go` has an in-memory Drive for tests that run several sync cycles.
 
-## Safety expectations
+---
 
-gdrive-bisync handles user files. Prefer stopping safely over guessing.
-
-- Do not bypass deletion limits implicitly.
-- Do not permanently delete files when trash is available.
-- Keep writes atomic where possible.
-- Validate that paths remain inside the sync root.
-- Return and test errors from destructive operations.
-- Avoid logging private filenames in tests or examples.
-
-## Review
-
-Maintainers may request smaller commits, more tests, or a safer design. Address review comments on the same branch; the pull request updates automatically when you push new commits.
+[Back to the README](../README.md)
