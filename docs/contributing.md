@@ -162,7 +162,7 @@ Maintainers may request smaller commits, more tests, or a safer design. Address 
 | `internal/update` | Release check, version block, and detection of a replaced program file |
 | `internal/utils` | Trash, restore, and path helpers |
 | `packaging/systemd` | The systemd user service shipped by packages and release archives |
-| `packaging/arch` | Arch `PKGBUILD`s: `gdrive-bisync` (release tag) and `gdrive-bisync-git` (latest commit) |
+| `packaging/arch` | The Arch `PKGBUILD` of `gdrive-bisync-git`, which builds the latest commit |
 | `.goreleaser.yaml` | Release archives and checksums, built by `.github/workflows/release.yml` on each `v*` tag |
 
 ## Packaging and releases
@@ -200,12 +200,13 @@ go run github.com/goreleaser/goreleaser/v2@latest release --snapshot --clean --s
 
 Every build sets its version with `-ldflags "-X gdrive-bisync/internal/update.Version=X.Y.Z"`. A build without it never checks for updates.
 
-A published release stops syncing on all older versions after 24 hours, so publish the packages soon after the tag.
+A published release stops syncing on all older versions after 24 hours, so update the AUR package soon after the tag.
 
-When you tag a new release, update `pkgver` and the first `sha256sums` entry in `packaging/arch/gdrive-bisync/PKGBUILD`. Get the sum with:
+When you tag a new release, also update `gdrive-bisync-git` on the AUR. Without that, `paru -Syu` does not offer the new version. In a clone of its AUR repository, run this, then commit and push:
 
 ```bash
-curl -sL https://github.com/AzPepoze/gdrive-bisync/archive/refs/tags/vX.Y.Z.tar.gz | sha256sum
+makepkg --nobuild
+makepkg --printsrcinfo > .SRCINFO
 ```
 
 ## Sync state
